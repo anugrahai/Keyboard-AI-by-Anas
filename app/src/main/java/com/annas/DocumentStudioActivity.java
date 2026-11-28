@@ -150,6 +150,26 @@ public class DocumentStudioActivity extends Activity {
         loadHtml(cachedHtml);
         restoreMostRecentDraft();
         if (wordEdit != null) wordEdit.post(() -> updateWordPageEstimate());
+        handleExternalOpenIntent(getIntent());
+    }
+
+    private void handleExternalOpenIntent(Intent intent) {
+        if (intent == null) return;
+        String ocrUri = intent.getStringExtra("extra_ocr_uri");
+        String imgUri = intent.getStringExtra("extra_image_uri");
+        String openUri = intent.getStringExtra("extra_open_uri");
+        Uri rawData = intent.getData();
+        if (ocrUri != null && !ocrUri.isEmpty()) {
+            Intent s = new Intent().setData(Uri.parse(ocrUri));
+            wordEdit.post(() -> onActivityResult(REQ_OCR_IMAGE, RESULT_OK, s));
+        } else if (imgUri != null && !imgUri.isEmpty()) {
+            Intent s = new Intent().setData(Uri.parse(imgUri));
+            wordEdit.post(() -> onActivityResult(REQ_IMAGE, RESULT_OK, s));
+        } else if ((openUri != null && !openUri.isEmpty()) || rawData != null) {
+            Uri u = (openUri != null && !openUri.isEmpty()) ? Uri.parse(openUri) : rawData;
+            Intent s = new Intent().setData(u);
+            wordEdit.post(() -> onActivityResult(REQ_OPEN, RESULT_OK, s));
+        }
     }
 
     private int dp(float value) { return (int) (value * getResources().getDisplayMetrics().density + 0.5f); }
@@ -1654,8 +1674,8 @@ public class DocumentStudioActivity extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(16), dp(12), dp(16), dp(8));
         TextView info = new TextView(this);
-        info.setText("Mode baca dokumen. Untuk PDF, gunakan tombol halaman sebelumnya/berikutnya. Tombol mundur/maju 10 detik memindahkan perkiraan posisi bacaan berdasarkan panjang teks.");
-        info.setTextSize(16);
+        info.setText("Mode baca dokumen. Geser kiri pada kotak kontrol untuk mundur, geser kanan untuk maju, atau geser bilah posisi bacaan.");
+        info.setTextSize(15);
         box.addView(info);
         Button engineButton = new Button(this);
         android.content.SharedPreferences readerPrefs = getSharedPreferences("VoiceInput_Settings", MODE_PRIVATE);
@@ -1771,39 +1791,51 @@ public class DocumentStudioActivity extends Activity {
         });
         box.addView(pitchSeek);
         TextView progress = new TextView(this);
-        progress.setText("Posisi bacaan: awal dokumen");
-        progress.setPadding(0, dp(8), 0, dp(8));
+        progress.setText("Posisi bacaan: awal dokumen (Geser kiri = Mundur, Geser kanan = Maju)");
+        progress.setPadding(0, dp(8), 0, dp(4));
         box.addView(progress);
+
+        final SeekBar docReadSeek = new SeekBar(this);
+        docReadSeek.setMax(1000);
+        docReadSeek.setContentDescription("Penggeser posisi bacaan dokumen. Geser kiri untuk mundur atau geser kanan untuk maju.");
+        box.addView(docReadSeek);
+
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        Button back = new Button(this); back.setText("Mundur sekitar 10 detik"); back.setAllCaps(false); back.setContentDescription("Mundur ke bagian teks sebelumnya, perkiraan sepuluh detik");
-        Button play = new Button(this); play.setText("Baca / Lanjutkan"); play.setAllCaps(false); play.setContentDescription("Mulai atau lanjutkan pembacaan dokumen");
-        Button pause = new Button(this); pause.setText("Hentikan sementara"); pause.setAllCaps(false); pause.setContentDescription("Hentikan sementara suara pembacaan");
-        Button forward = new Button(this); forward.setText("Maju sekitar 10 detik"); forward.setAllCaps(false); forward.setContentDescription("Maju ke bagian teks berikutnya, perkiraan sepuluh detik");
-        row.addView(back, new LinearLayout.LayoutParams(0, -2, 1));
+        Button play = new Button(this); play.setText("Putar / Lanjutkan"); play.setAllCaps(false); play.setContentDescription("Mulai atau lanjutkan pembacaan dokumen");
+        Button pause = new Button(this); pause.setText("Jeda"); pause.setAllCaps(false); pause.setContentDescription("Hentikan sementara suara pembacaan");
         row.addView(play, new LinearLayout.LayoutParams(0, -2, 1));
+        row.addView(pause, new LinearLayout.LayoutParams(0, -2, 1));
         box.addView(row);
-        LinearLayout row2 = new LinearLayout(this);
-        row2.setOrientation(LinearLayout.HORIZONTAL);
-        row2.addView(pause, new LinearLayout.LayoutParams(0, -2, 1));
-        row2.addView(forward, new LinearLayout.LayoutParams(0, -2, 1));
-        box.addView(row2);
-        LinearLayout pages = new LinearLayout(this);
-        pages.setOrientation(LinearLayout.HORIZONTAL);
-        Button prevPage = new Button(this); prevPage.setText("Halaman sebelumnya"); prevPage.setAllCaps(false); prevPage.setContentDescription("Buka halaman PDF sebelumnya");
-        Button nextPage = new Button(this); nextPage.setText("Halaman berikutnya"); nextPage.setAllCaps(false); nextPage.setContentDescription("Buka halaman PDF berikutnya");
-        pages.addView(prevPage, new LinearLayout.LayoutParams(0, -2, 1));
-        pages.addView(nextPage, new LinearLayout.LayoutParams(0, -2, 1));
-        pages.setVisibility(pdfDocumentActive && !pdfPageTexts.isEmpty() ? View.VISIBLE : View.GONE);
-        box.addView(pages);
-        final int approxTenSecondsChars = 220;
+
+        final int approxStepChars = 220;
         final int maxChunkChars = 2500;
         final int[] utteranceBase = {0};
         final int[] utteranceEnd = {0};
         final boolean[] paused = {true};
         final long[] session = {0L};
         final Runnable[] speakNextChunk = new Runnable[1];
-        Runnable updateProgress = () -> progress.setText("Posisi bacaan: karakter " + Math.min(readingText.length(), readingCursor + 1) + " dari " + Math.max(1, readingText.length()));
+        Runnable updateProgress = () -> {
+            progress.setText("Posisi bacaan: karakter " + Math.min(readingText.length(), readingCursor + 1) + " dari " + Math.max(1, readingText.length()));
+            if (readingText.length() > 0) {
+                docReadSeek.setProgress((int) Math.min(1000L, (readingCursor * 1000L) / Math.max(1, readingText.length())));
+            }
+        };
+        docReadSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar seekBar, int p, boolean fromUser) {
+                if (fromUser && readingText != null && !readingText.isEmpty()) {
+                    readingCursor = Math.max(0, Math.min(readingText.length() - 1, (readingText.length() * p) / 1000));
+                    progress.setText("Posisi bacaan: karakter " + (readingCursor + 1) + " dari " + readingText.length());
+                }
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {
+                if (!paused[0] && speakNextChunk[0] != null) {
+                    session[0]++;
+                    speakNextChunk[0].run();
+                }
+            }
+        });
         if (readingTts != null) {
             try {
                 readingTts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
@@ -1878,15 +1910,28 @@ public class DocumentStudioActivity extends Activity {
             speakNextChunk[0].run();
         });
         pause.setOnClickListener(v -> { paused[0] = true; try { if (readingTts != null) readingTts.stop(); } catch (Throwable ignored) {} updateProgress.run(); });
-        back.setOnClickListener(v -> { paused[0] = true; try { if (readingTts != null) readingTts.stop(); } catch (Throwable ignored) {} session[0]++; readingCursor = Math.max(0, readingCursor - approxTenSecondsChars); updateProgress.run(); });
-        forward.setOnClickListener(v -> { paused[0] = true; try { if (readingTts != null) readingTts.stop(); } catch (Throwable ignored) {} session[0]++; readingCursor = Math.min(Math.max(0, readingText.length()), readingCursor + approxTenSecondsChars); updateProgress.run(); });
-        prevPage.setOnClickListener(v -> {
-            if (activePdfTextPage > 0) { paused[0] = true; session[0]++; try { if (readingTts != null) readingTts.stop(); } catch (Throwable ignored) {} activePdfTextPage--; loadPdfPageIntoMainEditor(activePdfTextPage); readingText = pdfPageTexts.get(activePdfTextPage); readingCursor = 0; updateProgress.run(); }
-            else Toast.makeText(this, "Ini halaman pertama.", Toast.LENGTH_SHORT).show();
-        });
-        nextPage.setOnClickListener(v -> {
-            if (activePdfTextPage + 1 < pdfPageTexts.size()) { paused[0] = true; session[0]++; try { if (readingTts != null) readingTts.stop(); } catch (Throwable ignored) {} activePdfTextPage++; loadPdfPageIntoMainEditor(activePdfTextPage); readingText = pdfPageTexts.get(activePdfTextPage); readingCursor = 0; updateProgress.run(); }
-            else Toast.makeText(this, "Ini halaman terakhir.", Toast.LENGTH_SHORT).show();
+        box.setOnTouchListener(new View.OnTouchListener() {
+            float sx = 0f, sy = 0f;
+            @Override public boolean onTouch(View v, android.view.MotionEvent ev) {
+                if (ev.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
+                    sx = ev.getX(); sy = ev.getY();
+                } else if (ev.getActionMasked() == android.view.MotionEvent.ACTION_UP) {
+                    float dx = ev.getX() - sx;
+                    float dy = ev.getY() - sy;
+                    if (Math.abs(dx) > dp(55) && Math.abs(dx) > Math.abs(dy) * 1.4f) {
+                        session[0]++;
+                        if (dx < 0) {
+                            readingCursor = Math.max(0, readingCursor - approxStepChars);
+                        } else {
+                            readingCursor = Math.min(Math.max(0, readingText.length()), readingCursor + approxStepChars);
+                        }
+                        updateProgress.run();
+                        if (!paused[0] && speakNextChunk[0] != null) speakNextChunk[0].run();
+                        return true;
+                    }
+                }
+                return false;
+            }
         });
         ScrollView readerScroll = new ScrollView(this);
         readerScroll.setFillViewport(true);

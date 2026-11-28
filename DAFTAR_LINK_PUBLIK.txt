@@ -3,11 +3,11 @@ SONARLAB AUTOMATION - DAFTAR LINK RILIS RESMI
 Diperbarui otomatis : 2026-11-29
 ======================================================================
 
-[1] Smart Tools and Typing AI by Anas — Keyboard AI & Braille (v36.4)
+[1] Smart Tools and Typing AI by Anas — Keyboard AI & Braille (v36.5)
     Repo GitHub     : https://github.com/anugrahai/Keyboard-AI-by-Anas
-    Halaman Release : https://github.com/anugrahai/Keyboard-AI-by-Anas/releases/tag/36.4
-    Download APK    : https://github.com/anugrahai/Keyboard-AI-by-Anas/releases/download/36.4/Smart_Tools_and_Typing_AI_by_Anas_36.4.apk
-    Version Code    : 3640
+    Halaman Release : https://github.com/anugrahai/Keyboard-AI-by-Anas/releases/tag/36.5
+    Download APK    : https://github.com/anugrahai/Keyboard-AI-by-Anas/releases/download/36.5/Smart_Tools_and_Typing_AI_by_Anas_36.5.apk
+    Version Code    : 3650
 
 [2] Whisper Offline Models (v1.0)
     Repo GitHub     : https://github.com/anugrahai/whisper-offline-models

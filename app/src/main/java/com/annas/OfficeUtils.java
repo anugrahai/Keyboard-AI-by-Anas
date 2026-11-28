@@ -224,6 +224,25 @@ public final class OfficeUtils {
         launchFilePicker(act, reqCode, filter, title, null);
     }
 
+    /** Membuka Galeri Android agar foto terbaru muncul paling atas; fallback ke GET_CONTENT bila tidak ada galeri. */
+    public static void launchGalleryImagePicker(Activity act, int reqCode, String title) {
+        try {
+            Intent pick = new Intent(Intent.ACTION_PICK, android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI);
+            pick.setType("image/*");
+            pick.putExtra(Intent.EXTRA_LOCAL_ONLY, true);
+            act.startActivityForResult(pick, reqCode);
+            return;
+        } catch (Throwable ignored) {}
+        try {
+            Intent get = new Intent(Intent.ACTION_GET_CONTENT);
+            get.setType("image/*");
+            get.addCategory(Intent.CATEGORY_OPENABLE);
+            act.startActivityForResult(Intent.createChooser(get, title != null ? title : "Pilih Gambar dari Galeri"), reqCode);
+        } catch (Throwable e) {
+            launchFilePicker(act, reqCode, "image", title);
+        }
+    }
+
     public static void launchFilePicker(Activity act, int reqCode, String filter, String title, String backupSubfolder) {
         Intent i = new Intent(act, FileManagerActivity.class);
         i.putExtra(FileManagerActivity.EXTRA_MODE, FileManagerActivity.MODE_PICK_FILE);

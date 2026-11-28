@@ -199,6 +199,10 @@ public class MediaDownloaderActivity extends Activity implements MediaDownloadSe
         int openTab = getIntent() != null ? getIntent().getIntExtra("open_tab", PAGE_INPUT) : PAGE_INPUT;
         switchPage(Math.max(PAGE_INPUT, Math.min(PAGE_DONE, openTab)), false);
         refreshQueueAndDoneLists();
+        String incomingUrl = getIntent() != null ? getIntent().getStringExtra("extra_url") : null;
+        if (incomingUrl != null && !incomingUrl.isEmpty() && inputLinkOrSearch != null) {
+            inputLinkOrSearch.setText(incomingUrl);
+        }
     }
 
     @Override

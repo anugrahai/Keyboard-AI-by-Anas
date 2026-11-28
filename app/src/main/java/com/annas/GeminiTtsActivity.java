@@ -357,6 +357,10 @@ public class GeminiTtsActivity extends Activity {
         }
         loadSettings();
         buildUi();
+        String incomingText = getIntent() != null ? getIntent().getStringExtra("extra_text") : null;
+        if (incomingText != null && !incomingText.isEmpty() && etInputText != null) {
+            etInputText.setText(incomingText);
+        }
     }
 
     private void loadSettings() {

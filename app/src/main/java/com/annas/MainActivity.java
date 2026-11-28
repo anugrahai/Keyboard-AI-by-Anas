@@ -194,6 +194,22 @@ public class MainActivity extends Activity {
                     ExtraToolsUI.showBusinessOrdersDialog(MainActivity.this, prefs, false);
                 } else if ("quotes".equals(openTool)) {
                     ExtraToolsUI.showQuotesDialog(MainActivity.this, prefs);
+                } else if ("chat_with_text".equals(openTool)) {
+                    String txt = intent.getStringExtra("extra_text");
+                    if (txt != null && !txt.isEmpty() && requirePremiumForAi("Chat AI")) {
+                        try {
+                            String clipped = txt.length() > 60000 ? txt.substring(0, 60000) : txt;
+                            JSONArray hist = new JSONArray();
+                            hist.put(new JSONObject().put("role", "user").put("content", clipped));
+                            hist.put(new JSONObject().put("role", "assistant").put("content", "Oke Bro, teksnya udah gua baca. Mau diapain nih (rangkum, jelasin, revisi, atau jawab)?"));
+                            showChatDialog("Chat AI — Teks Terkirim", hist.toString());
+                        } catch (Exception ignored) {}
+                    }
+                } else if ("chat_with_file".equals(openTool)) {
+                    String uriStr = intent.getStringExtra("extra_uri");
+                    if (uriStr != null && !uriStr.isEmpty()) {
+                        onActivityResult(PICK_DOKUMEN_CHAT, RESULT_OK, new Intent().setData(Uri.parse(uriStr)));
+                    }
                 }
             }
         }, 180L);
