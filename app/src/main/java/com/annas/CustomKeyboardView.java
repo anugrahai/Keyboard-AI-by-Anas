@@ -310,6 +310,30 @@ public class CustomKeyboardView extends View {
         }
 
         String getSpokenText(boolean isUpper, boolean isEnglish) {
+            return getSpokenText(isUpper, isEnglish, false);
+        }
+
+        String getSpokenText(boolean isUpper, boolean isEnglish, boolean isArabicScript) {
+            if (isArabicScript) {
+                switch (this.type) {
+                    case KEY_DEL: return "حذف";
+                    case KEY_SPACE: return "مسافة";
+                    case KEY_ENTER: return "إدخال";
+                    case KEY_SHIFT: return isUpper ? "الأحرف الأساسية" : "التشكيل والوقف";
+                    case KEY_TO_SYM1: return "الأرقام والرموز العربية";
+                    case KEY_TO_SYM2: return "علامات الوقف والتجويد";
+                    case KEY_TO_ABC: return "لوحة الحروف العربية";
+                    case KEY_TO_EMOJI: return "الرموز التعبيرية";
+                    case KEY_EMOJI_NEXT: return "الصفحة التالية";
+                    case KEY_EMOJI_PREV: return "الصفحة السابقة";
+                    case 10: return "لوحة التشكيل والمصحف";
+                    default: break;
+                }
+                if (this.label != null && !this.label.isEmpty()) {
+                    return BrailleHelper.getArabicSymbolSpokenName(this.label);
+                }
+                return this.commit != null ? this.commit : "";
+            }
             switch (this.type) {
                 case KEY_DEL: return isEnglish ? "Delete" : "Hapus";
                 case KEY_SPACE: return isEnglish ? "Space" : "Spasi";
@@ -325,7 +349,7 @@ public class CustomKeyboardView extends View {
                 case KEY_EMOJI_NEXT: return isEnglish ? "Next page" : "Halaman selanjutnya";
                 case KEY_EMOJI_PREV: return isEnglish ? "Previous page" : "Halaman sebelumnya";
                 case 10:
-                    if ("ع+".equals(this.label)) {
+                    if ("ع+".equals(this.label) || "تشكيل".equals(this.label)) {
                         return isEnglish ? "Arabic diacritics and numerals" : "Harakat dan angka Arab";
                     }
                     return isEnglish ? "Special symbols" : "Simbol khusus";
@@ -761,13 +785,13 @@ public class CustomKeyboardView extends View {
                     this.layoutRows.add(ar3);
                 }
 
-                // BARIS 5 kontrol + tanda baca Arab resmi
+                // BARIS 5 kontrol + tanda baca Arab resmi (100% Arab, tanpa huruf Latin)
                 ArrayList<KeyDef> ar4 = new ArrayList<>();
-                ar4.add(new KeyDef("?123", "", 6, 1.3f));
-                ar4.add(new KeyDef("ع+", "", 10, 1.2f)); // 34 halaman Tajwid, Mushaf & Unicode Arab
+                ar4.add(new KeyDef("١٢٣", "", 6, 1.3f));
+                ar4.add(new KeyDef("تشكيل", "", 10, 1.3f)); // 34 halaman Tajwid, Mushaf & Unicode Arab
                 ar4.add(new KeyDef("،", "،", 1, 1.0f));
                 ar4.add(new KeyDef("؛", "؛", 1, 1.0f));
-                ar4.add(new KeyDef(zEng ? "Space" : "Spasi", " ", 4, 3.0f));
+                ar4.add(new KeyDef("مسافة", " ", 4, 2.9f));
                 ar4.add(new KeyDef(".", ".", 1, 1.0f));
                 ar4.add(new KeyDef("؟", "؟", 1, 1.0f));
                 ar4.add(new KeyDef("⏎", "", 5, 1.3f));
@@ -863,7 +887,7 @@ public class CustomKeyboardView extends View {
                 this.layoutRows.add(s2);
 
                 ArrayList<KeyDef> s3 = new ArrayList<>();
-                s3.add(new KeyDef("=\\<", "", 7, 1.4f));
+                s3.add(new KeyDef("الوقف", "", 7, 1.4f));
                 for (String str7 : new String[]{"+", "-", "×", "÷", "=", "(", ")", ":", "!"}) {
                     s3.add(new KeyDef(str7, str7, 1, 1.0f));
                 }
@@ -873,7 +897,7 @@ public class CustomKeyboardView extends View {
                 ArrayList<KeyDef> s4 = new ArrayList<>();
                 s4.add(new KeyDef("عرب", "", 8, 1.4f));
                 s4.add(new KeyDef("،", "،", 1, 1.1f));
-                s4.add(new KeyDef(zEng ? "Space" : "Spasi", " ", 4, 5.1f));
+                s4.add(new KeyDef("مسافة", " ", 4, 5.1f));
                 s4.add(new KeyDef(".", ".", 1, 1.1f));
                 s4.add(new KeyDef("⏎", "", 5, 1.4f));
                 this.layoutRows.add(s4);
@@ -923,8 +947,8 @@ public class CustomKeyboardView extends View {
                 this.layoutRows.add(m2);
 
                 ArrayList<KeyDef> m3 = new ArrayList<>();
-                m3.add(new KeyDef("ع+", "", 10, 1.4f));
-                for (String str10 : new String[]{"ﷺ", "ﷻ", "﷽", "ﷲ", "﷼", "أ", "إ", "آ"}) {
+                m3.add(new KeyDef("تشكيل", "", 10, 1.4f));
+                for (String str10 : new String[]{"ﷺ", "ﷻ", "﷽", "ﷲ", "﷼", "؀", "؁", "؂"}) {
                     m3.add(new KeyDef(str10, str10, 1, 1.0f));
                 }
                 m3.add(new KeyDef("⌫", "", 3, 1.4f));
@@ -932,8 +956,8 @@ public class CustomKeyboardView extends View {
 
                 ArrayList<KeyDef> m4 = new ArrayList<>();
                 m4.add(new KeyDef("عرب", "", 8, 1.4f));
-                m4.add(new KeyDef("?123", "", 6, 1.2f));
-                m4.add(new KeyDef(zEng ? "Space" : "Spasi", " ", 4, 4.9f));
+                m4.add(new KeyDef("١٢٣", "", 6, 1.2f));
+                m4.add(new KeyDef("مسافة", " ", 4, 4.9f));
                 m4.add(new KeyDef("؟", "؟", 1, 1.1f));
                 m4.add(new KeyDef("⏎", "", 5, 1.4f));
                 this.layoutRows.add(m4);
@@ -985,9 +1009,9 @@ public class CustomKeyboardView extends View {
                 arCtrl.add(new KeyDef("عرب", "", 8, 1.5f));
                 if (this.emojiPage > 0) arCtrl.add(new KeyDef("◀️", "", KEY_EMOJI_PREV, 1.2f));
                 else arCtrl.add(new KeyDef("", "", 1, 1.2f));
-                String arHal = KeyboardData.ARABIC_PAGE_NAMES[this.emojiPage];
-                if (arHal.length() > 14) arHal = "Hal " + (this.emojiPage + 1) + "/" + allArPages.length;
-                arCtrl.add(new KeyDef(arHal, " ", 4, 3.5f));
+        String arHal = KeyboardData.ARABIC_PAGE_NAMES[this.emojiPage];
+        if (arHal.length() > 14) arHal = (this.emojiPage + 1) + "/" + allArPages.length;
+        arCtrl.add(new KeyDef(arHal, " ", 4, 3.5f));
                 if (this.emojiPage < allArPages.length - 1) arCtrl.add(new KeyDef("▶️", "", KEY_EMOJI_NEXT, 1.2f));
                 else arCtrl.add(new KeyDef("", "", 1, 1.2f));
                 arCtrl.add(new KeyDef("⌫", "", 3, 1.5f));
@@ -1973,18 +1997,18 @@ public class CustomKeyboardView extends View {
                     if (this.isCapsLocked) {
                         this.isCapsLocked = false;
                         this.isCaps = false;
-                        str = arShift ? "Huruf Arab utama" : (z ? "Lowercase" : "Huruf kecil");
+                        str = arShift ? "الأحرف الأساسية" : (z ? "Lowercase" : "Huruf kecil");
                     } else if (this.isCaps && (time - this.lastShiftTime) < 500L) {
                         this.isCapsLocked = true;
                         this.isCaps = true;
-                        str = arShift ? "Kunci Shift Arab & Tajwid aktif" : (z ? "Caps lock active" : "Caps Lock aktif");
+                        str = arShift ? "قفل التشكيل والوقف" : (z ? "Caps lock active" : "Caps Lock aktif");
                     } else {
                         this.isCapsLocked = false;
                         this.isCaps = !this.isCaps;
                         if (this.isCaps) {
-                            str = arShift ? "Shift Arab aktif: Hamzah, Waqaf & Tajwid" : (z ? "Uppercase shift active" : "Huruf besar shift aktif");
+                            str = arShift ? "التشكيل والوقف والتجويد" : (z ? "Uppercase shift active" : "Huruf besar shift aktif");
                         } else {
-                            str = arShift ? "Huruf Arab utama" : (z ? "Lowercase" : "Huruf kecil");
+                            str = arShift ? "الأحرف الأساسية" : (z ? "Lowercase" : "Huruf kecil");
                         }
                     }
                     this.lastShiftTime = time;
@@ -2024,21 +2048,27 @@ public class CustomKeyboardView extends View {
                     this.listener.onEnter();
                     announceTypedForScreenReader(keyDef);
                     return;
-                case KEY_TO_SYM1:
+                case KEY_TO_SYM1: {
                     this.currentMode = 1;
                     reloadLayoutConfig();
-                    announceDirect(z ? "Symbols and numbers board" : "Papan simbol dan angka");
+                    boolean ar1 = "arabic".equals(this.prefs.getString("keyboard_script", "latin"));
+                    announceDirect(ar1 ? "الأرقام والرموز العربية" : (z ? "Symbols and numbers board" : "Papan simbol dan angka"));
                     return;
-                case KEY_TO_SYM2:
+                }
+                case KEY_TO_SYM2: {
                     this.currentMode = 2;
                     reloadLayoutConfig();
-                    announceDirect(z ? "Other symbols board" : "Papan simbol lainnya");
+                    boolean ar2 = "arabic".equals(this.prefs.getString("keyboard_script", "latin"));
+                    announceDirect(ar2 ? "علامات الوقف والتجويد" : (z ? "Other symbols board" : "Papan simbol lainnya"));
                     return;
-                case KEY_TO_ABC:
+                }
+                case KEY_TO_ABC: {
                     this.currentMode = 0;
                     reloadLayoutConfig();
-                    announceDirect(z ? "Letter board" : "Papan huruf");
+                    boolean ar3 = "arabic".equals(this.prefs.getString("keyboard_script", "latin"));
+                    announceDirect(ar3 ? "لوحة الحروف العربية" : (z ? "Letter board" : "Papan huruf"));
                     return;
+                }
                 case 10:
                     this.currentMode = 5;
                     this.emojiPage = 0;
@@ -2155,7 +2185,8 @@ public class CustomKeyboardView extends View {
             obtain.setPackageName(getContext().getPackageName());
             obtain.setClassName(View.class.getName());
             obtain.setSource(this, i);
-            String spokenText = this.allKeys.get(i).getSpokenText(this.isCaps, z);
+            boolean isAr = "arabic".equals(this.prefs.getString("keyboard_script", "latin"));
+            String spokenText = this.allKeys.get(i).getSpokenText(this.isCaps, z, isAr);
             if (spokenText == null) spokenText = "";
             obtain.setContentDescription(spokenText);
             obtain.getText().clear();
@@ -2186,7 +2217,8 @@ public class CustomKeyboardView extends View {
         if (keyIndex < 0 || keyIndex >= this.allKeys.size()) return;
         if (this.accessibilityManager == null || !this.accessibilityManager.isEnabled()) return;
         KeyDef keyDef = this.allKeys.get(keyIndex);
-        String label = keyDef.getSpokenText(this.isCaps, english);
+        boolean isAr = this.prefs != null && "arabic".equals(this.prefs.getString("keyboard_script", "latin"));
+        String label = keyDef.getSpokenText(this.isCaps, english, isAr);
         if (label == null || label.length() == 0) return;
         if (requiresDoubleTap(keyDef)) {
             // Perlu fokus virtual supaya ketuk ganda screen reader kena tombol, bukan edit box.
@@ -2223,7 +2255,8 @@ public class CustomKeyboardView extends View {
             this.lastTypedAnnounceAt = now;
         }
         boolean eng = this.prefs != null && this.prefs.getBoolean("interface_english", false);
-        String label = keyDef.getSpokenText(this.isCaps, eng);
+        boolean isAr = this.prefs != null && "arabic".equals(this.prefs.getString("keyboard_script", "latin"));
+        String label = keyDef.getSpokenText(this.isCaps, eng, isAr);
         if (label == null || label.length() == 0) return;
         if (keyDef.type == KEY_CHAR || keyDef.type == KEY_SPACE || keyDef.type == KEY_DEL
                 || keyDef.type == KEY_ENTER) {
@@ -2266,7 +2299,8 @@ public class CustomKeyboardView extends View {
                 obtain2.setFocusable(true);
                 obtain2.setEnabled(true);
                 obtain2.setVisibleToUser(true);
-                String spokenText = keyDef.getSpokenText(CustomKeyboardView.this.isCaps, z);
+                boolean isAr = CustomKeyboardView.this.prefs != null && "arabic".equals(CustomKeyboardView.this.prefs.getString("keyboard_script", "latin"));
+                String spokenText = keyDef.getSpokenText(CustomKeyboardView.this.isCaps, z, isAr);
                 obtain2.setText(spokenText);
                 obtain2.setContentDescription(spokenText);
                 if (CustomKeyboardView.this.focusedVirtualKeyId == i) {

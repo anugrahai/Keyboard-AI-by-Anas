@@ -31,8 +31,16 @@ import java.util.concurrent.Executors;
 public final class LocalStreamProxy {
 
     private static final String TAG = "LocalStreamProxy";
-    private static final int PREFETCH_BYTES = 256 * 1024; // 256 KB
-    private static final int CHUNK_BYTES = 512 * 1024;    // 512 KB per request ke CDN
+    private static final int PREFETCH_BYTES = 256 * 1024;          // 256 KB instan di RAM
+    private static final int SECOND_CHUNK_BYTES = 1536 * 1024;     // 1.5 MB pre-buffer async di background
+    private static final int CHUNK_BYTES = 1536 * 1024;            // 1.5 MB per hop Range ke CDN
+
+    static {
+        try {
+            System.setProperty("http.keepAlive", "true");
+            System.setProperty("http.maxConnections", "24");
+        } catch (Throwable ignored) {}
+    }
 
     private static final class Entry {
         final String targetUrl;
@@ -40,7 +48,8 @@ public final class LocalStreamProxy {
         long totalLen = -1L;
         String contentType = "";
         boolean supportsRange = false;
-        byte[] headCache = null;
+        volatile byte[] headCache = null;
+        volatile byte[] secondCache = null; // Mencakup offset PREFETCH_BYTES .. PREFETCH_BYTES + secondCache.length - 1
 
         Entry(String targetUrl, Map<String, String> headers) {
             this.targetUrl = targetUrl;
@@ -142,6 +151,27 @@ public final class LocalStreamProxy {
         }
 
         entries.put(id, entry);
+        // Pre-fetch chunk ke-2 (256 KB..1.75 MB) di background agar pemutar tidak pernah tersendat
+        if (entry.supportsRange && entry.headCache != null && entry.totalLen > entry.headCache.length) {
+            final Entry asyncEntry = entry;
+            clientPool.submit(() -> {
+                HttpURLConnection c2 = null;
+                try {
+                    long sPos = asyncEntry.headCache.length;
+                    long ePos = Math.min(asyncEntry.totalLen - 1L, sPos + SECOND_CHUNK_BYTES - 1L);
+                    if (ePos >= sPos) {
+                        c2 = openFollowingRedirects(asyncEntry.targetUrl, asyncEntry.headers, "bytes=" + sPos + "-" + ePos);
+                        int code2 = c2.getResponseCode();
+                        if (code2 >= 200 && code2 < 300) {
+                            asyncEntry.secondCache = readUpTo(c2.getInputStream(), (int) (ePos - sPos + 1L));
+                        }
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    if (c2 != null) try { c2.disconnect(); } catch (Throwable ignored) {}
+                }
+            });
+        }
         return "http://127.0.0.1:" + port + "/stream?id=" + id;
     }
 
@@ -240,12 +270,25 @@ public final class LocalStreamProxy {
 
         long pos = start;
         // 1. Layani dari headCache di RAM kalau overlap dengan byte 0..headCache.length (0 ms latency!)
-        if (entry.headCache != null && pos < entry.headCache.length) {
-            int cacheAvail = (int) Math.min(end - pos + 1L, entry.headCache.length - pos);
+        byte[] head = entry.headCache;
+        if (head != null && pos < head.length) {
+            int cacheAvail = (int) Math.min(end - pos + 1L, head.length - pos);
             if (cacheAvail > 0) {
-                out.write(entry.headCache, (int) pos, cacheAvail);
+                out.write(head, (int) pos, cacheAvail);
                 out.flush();
                 pos += cacheAvail;
+            }
+        }
+
+        // 1b. Layani juga dari secondCache di RAM (offset head.length .. head.length + second.length)
+        byte[] second = entry.secondCache;
+        if (head != null && second != null && pos >= head.length && pos < (head.length + (long) second.length)) {
+            int offsetInSecond = (int) (pos - head.length);
+            int secAvail = (int) Math.min(end - pos + 1L, second.length - offsetInSecond);
+            if (secAvail > 0) {
+                out.write(second, offsetInSecond, secAvail);
+                out.flush();
+                pos += secAvail;
             }
         }
 

@@ -271,6 +271,55 @@ public final class YouTubeFastBridge {
     // 2. PENGAMBILAN STREAM URL CEPAT + MULTI-RANGE DOWNLOADER (JAVA MURNI)
     // =========================================================================
 
+    /**
+     * Pengambilan URL pratinjau secepat mungkin (~1 detik):
+     * Langsung prioritas ke ANDROID progressive MP4 (itag=18) karena membawa Video + Audio AAC
+     * dengan moov atom di depan (byte 28) dan bebas blokir 1 MB VEVO.
+     */
+    public static StreamSpec fetchFastPreviewSpec(String youtubeUrl) throws Exception {
+        String videoId = extractYouTubeVideoId(youtubeUrl);
+        if (videoId.isEmpty()) throw new IllegalArgumentException("Bukan URL video YouTube.");
+
+        int[] clients = {CLIENT_ANDROID, CLIENT_IOS, CLIENT_VR};
+        Throwable lastErr = null;
+        for (int clientType : clients) {
+            try {
+                JSONObject player = callInnertubePlayerByClient(videoId, clientType);
+                JSONObject ps = player.optJSONObject("playabilityStatus");
+                String status = ps != null ? ps.optString("status", "") : "";
+                if (!"OK".equalsIgnoreCase(status)) {
+                    throw new IllegalStateException("Playability: " + status);
+                }
+                JSONObject sd = player.optJSONObject("streamingData");
+                if (sd == null) throw new IllegalStateException("streamingData kosong");
+
+                StreamSpec spec = new StreamSpec();
+                spec.userAgent = uaForClient(clientType);
+
+                // 1. Progressive MP4 (video + audio real-time dalam 1 stream, instan di VideoView & MediaPlayer!)
+                pickProgressiveVideo(sd.optJSONArray("formats"), 480, spec);
+                if (!spec.videoUrl.isEmpty() && probeStreamPlayable(spec.videoUrl, spec.userAgent, spec.videoBytes)) {
+                    spec.audioUrl = spec.videoUrl;
+                    spec.audioBytes = spec.videoBytes;
+                    spec.audioExt = "mp4";
+                    spec.progressiveSingleFile = true;
+                    return spec;
+                }
+                spec.videoUrl = "";
+                spec.progressiveSingleFile = false;
+
+                // 2. Cadangan: adaptive audio M4A (bila formats progresif kosong misal pada IOS)
+                pickBestAudioFormat(sd.optJSONArray("adaptiveFormats"), MediaDownloaderEngine.MODE_AUDIO_M4A, 128, spec);
+                if (!spec.audioUrl.isEmpty() && probeStreamPlayable(spec.audioUrl, spec.userAgent, spec.audioBytes)) {
+                    return spec;
+                }
+            } catch (Throwable t) {
+                lastErr = t;
+            }
+        }
+        throw new IllegalStateException("Fast preview gagal: " + (lastErr != null ? lastErr.getMessage() : "unknown"));
+    }
+
     public static StreamSpec fetchFastStreamSpec(String youtubeUrl, boolean wantVideo, int maxHeight,
                                                  String targetAudioMode, int targetBitrateKbps) throws Exception {
         String videoId = extractYouTubeVideoId(youtubeUrl);
@@ -493,7 +542,7 @@ public final class YouTubeFastBridge {
     private static void downloadParallelRanges(final String urlStr, final String userAgent,
                                                final long totalLen, File outFile,
                                                final ByteProgressCallback cb) throws Exception {
-        final int parts = 6;
+        final int parts = 8;
         final long chunk = totalLen / parts;
         final AtomicLong downloaded = new AtomicLong(0L);
         final AtomicBoolean aborted = new AtomicBoolean(false);

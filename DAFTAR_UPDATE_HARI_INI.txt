@@ -1,7 +1,16 @@
-SMART TOOLS AND TYPING AI BY ANAS — DAFTAR UPDATE v36.2
+SMART TOOLS AND TYPING AI BY ANAS — DAFTAR UPDATE v36.3
 (Layanan Keyboard & Aksesibilitas: Keyboard AI by Anas)
 
-Pembaruan & Perbaikan v36.2:
+Pembaruan & Perbaikan v36.3:
+1. DIALOG PEMUTAR MEDIA REAL-TIME LENGKAP & PRE-WARMING ~1 DETIK:
+   - Ketuk "Putar Dulu" kini membuka Dialog Pemutar Media Pro lengkap dengan Video Real-Time + Audio langsung di dalam dialog, tombol Layar Penuh (Fullscreen) tanpa putus, SeekBar, Putar/Jeda, Sebelumnya/Berikutnya antar lagu, Unduh Lagu Ini langsung dari pemutar, serta Kembali.
+   - Menambahkan Pre-warming otomatis item teratas setelah scan/search + chunk #2 (1.5 MB) async di RAM LocalStreamProxy serta jalur direct progresif ANDROID itag=18 (moov atom di depan) dan 8-thread Range download agar pemutaran terasa secepat kilat (~1 detik) dan unduhan makin ngebut.
+
+2. MODE ARAB 100% BAHASA ARAB MURNI (BEBAS TEKS LATIN UNTUK SCREEN READER ARAB):
+   - Membuang seluruh teks & label Latin dari keyboard Arab baik di mode QWERTY maupun Braille ("Spasi" -> "مسافة", "?123" -> "١٢٣", "=\<" -> "الوقف", "ع+" -> "تشكيل", "Hal" -> "صفحة", judul halaman & pembacaan harakat/waqaf TTS 100% bahasa Arab murni).
+   - Menjaga seluruh tata letak standar Arabic 101, huruf lengkap, tombol Shift Tajwid/Hamzah/Waqaf, simbol khusus Arab saat mode Arab aktif, serta Braille 34 halaman التشكيل والوقف.
+
+3. PEMBARUAN RILIS v36.2 (TERMASUK DI DALAMNYA):
 1. PUTAR PRATINJAU INSTAN (1–3 DETIK) & DOWNLOAD 6-THREAD RANGE PARALEL:
    - Memperbaiki akar masalah macet/loading 30+ detik saat klik Putar: LocalStreamProxy kini langsung pre-buffer 256 KB di RAM dan memecah stream GoogleVideo ke potongan Range 512 KB agar tidak pernah terkena throttle 32 KB/s maupun HTTP 403 no-range.
    - Menambahkan client YouTube ANDROID (20.10.38) + probe byte >1 MB agar lagu VEVO/Musik otomatis memakai aliran progresif bebas putus 403.

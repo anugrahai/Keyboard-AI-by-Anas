@@ -231,54 +231,54 @@ public class BrailleHelper {
         ARABIC_PUNCT_MAP.put(DOT_4 | DOT_5 | DOT_6, 'ـ');              // tatweel (kashida)
         // Tanda angka 3456 = SIGN_NUMBER
 
-        // Label suara TTS jelas untuk harakat, tajwid, waqaf, hamzah, & simbol Arab
-        ARABIC_SPOKEN_MAP.put("َ", "Fathah");
-        ARABIC_SPOKEN_MAP.put("ً", "Fathatain");
-        ARABIC_SPOKEN_MAP.put("ِ", "Kasrah");
-        ARABIC_SPOKEN_MAP.put("ٍ", "Kasratain");
-        ARABIC_SPOKEN_MAP.put("ُ", "Dhammah");
-        ARABIC_SPOKEN_MAP.put("ٌ", "Dhammatain");
-        ARABIC_SPOKEN_MAP.put("ْ", "Sukun");
-        ARABIC_SPOKEN_MAP.put("ّ", "Tasydid");
-        ARABIC_SPOKEN_MAP.put("ٓ", "Maddah panjang");
-        ARABIC_SPOKEN_MAP.put("ٰ", "Alif Khanjariyah");
-        ARABIC_SPOKEN_MAP.put("ٔ", "Hamzah kecil atas");
-        ARABIC_SPOKEN_MAP.put("ٕ", "Hamzah kecil bawah");
-        ARABIC_SPOKEN_MAP.put("ٱ", "Alif Wasal");
-        ARABIC_SPOKEN_MAP.put("ۢ", "Mim Iqlab atas");
-        ARABIC_SPOKEN_MAP.put("ۭ", "Mim Iqlab bawah");
-        ARABIC_SPOKEN_MAP.put("ۡ", "Sukun Mushaf");
-        ARABIC_SPOKEN_MAP.put("۟", "Shifr Mustadir");
-        ARABIC_SPOKEN_MAP.put("۠", "Shifr Mustatil");
-        ARABIC_SPOKEN_MAP.put("ۤ", "Mad Mushaf panjang");
-        ARABIC_SPOKEN_MAP.put("ۥ", "Waw kecil Mad");
-        ARABIC_SPOKEN_MAP.put("ۦ", "Ya kecil Mad");
-        ARABIC_SPOKEN_MAP.put("ۖ", "Waqaf Shali, wasal lebih utama");
-        ARABIC_SPOKEN_MAP.put("ۗ", "Waqaf Qali, berhenti lebih utama");
-        ARABIC_SPOKEN_MAP.put("ۘ", "Waqaf Lazim Mim, wajib berhenti");
-        ARABIC_SPOKEN_MAP.put("ۙ", "Tanda Laa, dilarang berhenti");
-        ARABIC_SPOKEN_MAP.put("ۚ", "Waqaf Jaiz Jim, boleh berhenti");
-        ARABIC_SPOKEN_MAP.put("ۛ", "Waqaf Mu'anaqah, berhenti di salah satu");
-        ARABIC_SPOKEN_MAP.put("ۜ", "Saktah, berhenti sejenak tanpa napas");
-        ARABIC_SPOKEN_MAP.put("۝", "Tanda akhir ayat");
-        ARABIC_SPOKEN_MAP.put("۞", "Tanda Rub el Hizb, awal maqra");
-        ARABIC_SPOKEN_MAP.put("۩", "Tanda ayat Sajdah");
-        ARABIC_SPOKEN_MAP.put("﴾", "Kurung tutup ayat");
-        ARABIC_SPOKEN_MAP.put("﴿", "Kurung buka ayat");
-        ARABIC_SPOKEN_MAP.put("،", "Koma Arab");
-        ARABIC_SPOKEN_MAP.put("؛", "Titik koma Arab");
-        ARABIC_SPOKEN_MAP.put("؟", "Tanda tanya Arab");
-        ARABIC_SPOKEN_MAP.put("٪", "Persen Arab");
-        ARABIC_SPOKEN_MAP.put("٫", "Koma desimal Arab");
-        ARABIC_SPOKEN_MAP.put("٬", "Pemisah ribuan Arab");
-        ARABIC_SPOKEN_MAP.put("ـ", "Garis sambung kasidah");
-        ARABIC_SPOKEN_MAP.put("«", "Petik buka Arab");
-        ARABIC_SPOKEN_MAP.put("»", "Petik tutup Arab");
-        ARABIC_SPOKEN_MAP.put("ﷺ", "Shallallahu alaihi wasallam");
-        ARABIC_SPOKEN_MAP.put("ﷻ", "Jalla Jalaluhu");
-        ARABIC_SPOKEN_MAP.put("﷽", "Bismillahirrahmanirrahim");
-        ARABIC_SPOKEN_MAP.put("﷼", "Simbol Riyal");
-        ARABIC_SPOKEN_MAP.put("ﷲ", "Lafaz Allah");
+        // Label suara TTS 100% Bahasa Arab (bebas huruf Latin agar Screen Reader Arab membaca fasih)
+        ARABIC_SPOKEN_MAP.put("َ", "فتحة");
+        ARABIC_SPOKEN_MAP.put("ً", "فتحتان");
+        ARABIC_SPOKEN_MAP.put("ِ", "كسرة");
+        ARABIC_SPOKEN_MAP.put("ٍ", "كسرتان");
+        ARABIC_SPOKEN_MAP.put("ُ", "ضمة");
+        ARABIC_SPOKEN_MAP.put("ٌ", "ضمتان");
+        ARABIC_SPOKEN_MAP.put("ْ", "سكون");
+        ARABIC_SPOKEN_MAP.put("ّ", "شدة");
+        ARABIC_SPOKEN_MAP.put("ٓ", "مدة");
+        ARABIC_SPOKEN_MAP.put("ٰ", "ألف خنجرية");
+        ARABIC_SPOKEN_MAP.put("ٔ", "همزة فوقية");
+        ARABIC_SPOKEN_MAP.put("ٕ", "همزة تحتية");
+        ARABIC_SPOKEN_MAP.put("ٱ", "ألف وصل");
+        ARABIC_SPOKEN_MAP.put("ۢ", "ميم الإقلاب");
+        ARABIC_SPOKEN_MAP.put("ۭ", "ميم الإقلاب السفلية");
+        ARABIC_SPOKEN_MAP.put("ۡ", "سكون المصحف");
+        ARABIC_SPOKEN_MAP.put("۟", "صفر مستدير");
+        ARABIC_SPOKEN_MAP.put("۠", "صفر مستطيل");
+        ARABIC_SPOKEN_MAP.put("ۤ", "مد المصحف");
+        ARABIC_SPOKEN_MAP.put("ۥ", "واو صغيرة");
+        ARABIC_SPOKEN_MAP.put("ۦ", "ياء صغيرة");
+        ARABIC_SPOKEN_MAP.put("ۖ", "وقف صلي، الوصل أولى");
+        ARABIC_SPOKEN_MAP.put("ۗ", "وقف قلى، الوقف أولى");
+        ARABIC_SPOKEN_MAP.put("ۘ", "وقف لازم");
+        ARABIC_SPOKEN_MAP.put("ۙ", "علامة لا، ممنوع الوقف");
+        ARABIC_SPOKEN_MAP.put("ۚ", "وقف جائز");
+        ARABIC_SPOKEN_MAP.put("ۛ", "وقف المعانقة");
+        ARABIC_SPOKEN_MAP.put("ۜ", "سكتة");
+        ARABIC_SPOKEN_MAP.put("۝", "علامة نهاية الآية");
+        ARABIC_SPOKEN_MAP.put("۞", "ربع الحزب");
+        ARABIC_SPOKEN_MAP.put("۩", "علامة السجدة");
+        ARABIC_SPOKEN_MAP.put("﴾", "قوس الآية النهائي");
+        ARABIC_SPOKEN_MAP.put("﴿", "قوس الآية البدائي");
+        ARABIC_SPOKEN_MAP.put("،", "فاصلة عربية");
+        ARABIC_SPOKEN_MAP.put("؛", "فاصلة منقوطة");
+        ARABIC_SPOKEN_MAP.put("؟", "علامة استفهام");
+        ARABIC_SPOKEN_MAP.put("٪", "نسبة مئوية");
+        ARABIC_SPOKEN_MAP.put("٫", "فاصلة عشرية");
+        ARABIC_SPOKEN_MAP.put("٬", "فاصلة الآلاف");
+        ARABIC_SPOKEN_MAP.put("ـ", "تطويل");
+        ARABIC_SPOKEN_MAP.put("«", "قوس مزدوج بداية");
+        ARABIC_SPOKEN_MAP.put("»", "قوس مزدوج نهاية");
+        ARABIC_SPOKEN_MAP.put("ﷺ", "صلى الله عليه وسلم");
+        ARABIC_SPOKEN_MAP.put("ﷻ", "جل جلاله");
+        ARABIC_SPOKEN_MAP.put("﷽", "بسم الله الرحمن الرحيم");
+        ARABIC_SPOKEN_MAP.put("﷼", "ريال");
+        ARABIC_SPOKEN_MAP.put("ﷲ", "لفظ الجلالة");
     }
 
     public static String getArabicSymbolSpokenName(String s) {
@@ -318,7 +318,11 @@ public class BrailleHelper {
 
         if (mask == SIGN_NUMBER) {
             res.isNumberToggle = true;
-            res.spokenText = isNumberMode ? "Mode huruf aktif" : "Mode angka aktif";
+            if (isArabicMode) {
+                res.spokenText = isNumberMode ? "وضع الحروف" : "وضع الأرقام";
+            } else {
+                res.spokenText = isNumberMode ? "Mode huruf aktif" : "Mode angka aktif";
+            }
             return res;
         }
 
@@ -351,52 +355,52 @@ public class BrailleHelper {
             }
             if (isArabicMode && mask == (DOT_1 | DOT_4 | DOT_6)) {
                 res.text = "٪";
-                res.spokenText = "Persen Arab";
+                res.spokenText = "نسبة مئوية";
                 return res;
             }
             if (isArabicMode && mask == (DOT_2 | DOT_5)) {
                 res.text = "٫";
-                res.spokenText = "Koma desimal Arab";
+                res.spokenText = "فاصلة عشرية";
                 return res;
             }
             if (isArabicMode && mask == DOT_2) {
                 res.text = "٬";
-                res.spokenText = "Pemisah ribuan Arab";
+                res.spokenText = "فاصلة الآلاف";
                 return res;
             }
             if (mask == (DOT_3 | DOT_6)) {
                 res.text = "-";
-                res.spokenText = "Kurang";
+                res.spokenText = isArabicMode ? "ناقص" : "Kurang";
                 return res;
             }
             if (mask == (DOT_3 | DOT_4 | DOT_6)) {
                 res.text = "+";
-                res.spokenText = "Tambah";
+                res.spokenText = isArabicMode ? "زائد" : "Tambah";
                 return res;
             }
             if (mask == (DOT_3 | DOT_5) || mask == (DOT_1 | DOT_6)) {
                 res.text = "×";
-                res.spokenText = "Kali";
+                res.spokenText = isArabicMode ? "ضرب" : "Kali";
                 return res;
             }
             if (mask == (DOT_3 | DOT_4)) {
                 res.text = "/";
-                res.spokenText = "Bagi";
+                res.spokenText = isArabicMode ? "قسمة" : "Bagi";
                 return res;
             }
             if (mask == (DOT_1 | DOT_2 | DOT_3 | DOT_4 | DOT_5 | DOT_6)) {
                 res.text = "=";
-                res.spokenText = "Sama dengan";
+                res.spokenText = isArabicMode ? "يساوي" : "Sama dengan";
                 return res;
             }
             if (mask == (DOT_2 | DOT_4 | DOT_6)) {
                 res.text = "<";
-                res.spokenText = "Lebih kecil";
+                res.spokenText = isArabicMode ? "أصغر من" : "Lebih kecil";
                 return res;
             }
             if (mask == (DOT_2 | DOT_3 | DOT_4 | DOT_5 | DOT_6)) {
                 res.text = ">";
-                res.spokenText = "Lebih besar";
+                res.spokenText = isArabicMode ? "أكبر من" : "Lebih besar";
                 return res;
             }
         }
@@ -444,7 +448,11 @@ public class BrailleHelper {
         }
 
         String dots = getDotListString(mask);
-        res.spokenText = dots.isEmpty() ? "Tidak ada titik" : "Titik " + dots + " belum terdaftar";
+        if (isArabicMode) {
+            res.spokenText = dots.isEmpty() ? "لا توجد نقاط" : "نقاط غير مسجلة";
+        } else {
+            res.spokenText = dots.isEmpty() ? "Tidak ada titik" : "Titik " + dots + " belum terdaftar";
+        }
         return res;
     }
 

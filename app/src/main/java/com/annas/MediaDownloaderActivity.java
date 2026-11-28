@@ -1032,6 +1032,7 @@ public class MediaDownloaderActivity extends Activity implements MediaDownloadSe
                     btnScan.setText("Proses / Cari");
                     scannedItems.clear();
                     scannedItems.addAll(res.items);
+                    MediaDownloaderEngine.prewarmPreviewsAsync(this, scannedItems, 2);
 
                     stepConfigCard.setVisibility(View.VISIBLE);
                     if (limitRow != null) limitRow.setVisibility(View.GONE);
@@ -1077,45 +1078,378 @@ public class MediaDownloaderActivity extends Activity implements MediaDownloadSe
 
     private void playPreviewForItem(final MediaDownloaderEngine.MediaItem item) {
         if (item == null || TextUtils.isEmpty(item.webpageUrl)) return;
-        final boolean wantVideo = selectedTypeIsVideo;
-
         stopAudioPreview();
-        previewItem = item;
-        previewBar.setVisibility(View.VISIBLE);
-        if (btnPreviewDownload != null) btnPreviewDownload.setVisibility(View.VISIBLE);
-        previewTitleText.setText("Memuat pratinjau: " + item.title);
-        previewTimeText.setText("...");
-        btnPreviewPlayPause.setText("Memuat");
-        btnPreviewPlayPause.setEnabled(false);
-        updateDialogPreviewBanner("Memuat: " + item.title, false, true);
-        OfficeUtils.announce(previewBar, "Memuat pratinjau " + item.title);
+        final List<MediaDownloaderEngine.MediaItem> list = !scannedItems.isEmpty()
+                ? new ArrayList<>(scannedItems)
+                : Collections.singletonList(item);
+        int startIdx = 0;
+        for (int i = 0; i < list.size(); i++) {
+            MediaDownloaderEngine.MediaItem it = list.get(i);
+            if (it != null && TextUtils.equals(it.webpageUrl, item.webpageUrl)) {
+                startIdx = i;
+                break;
+            }
+        }
+        openUnifiedPlayerDialog(list, startIdx);
+    }
 
-        final long mySeq = activePreviewSeq.incrementAndGet();
-        scanExecutor.submit(() -> {
-            try {
-                MediaDownloaderEngine.PreviewResult pr = MediaDownloaderEngine.fetchPreviewResult(
-                        this, item.webpageUrl, wantVideo, "prev_" + mySeq);
-                mainHandler.post(() -> {
-                    if (isFinishing() || activePreviewSeq.get() != mySeq) return;
-                    if (wantVideo) {
-                        previewBar.setVisibility(View.GONE);
-                        updateDialogPreviewBanner("", false, false);
-                        showVideoPreviewDialog(item, pr.url, pr.userAgent);
-                    } else {
-                        startAudioPreviewStream(item, pr.url, pr.userAgent, !pr.fromYtDlp);
-                    }
-                });
-            } catch (final Throwable err) {
-                mainHandler.post(() -> {
-                    if (isFinishing() || activePreviewSeq.get() != mySeq) return;
-                    previewTitleText.setText("Gagal memuat pratinjau: " + item.title);
-                    btnPreviewPlayPause.setText("Putar");
-                    btnPreviewPlayPause.setEnabled(false);
-                    updateDialogPreviewBanner("Gagal memuat pratinjau", false, true);
-                    Toast.makeText(this, "Pratinjau gagal: " + err.getMessage(), Toast.LENGTH_SHORT).show();
-                });
+    private void openUnifiedPlayerDialog(final List<MediaDownloaderEngine.MediaItem> playlist, int initialIndex) {
+        if (playlist == null || playlist.isEmpty()) return;
+        final int[] curIdx = {Math.max(0, Math.min(initialIndex, playlist.size() - 1))};
+        final boolean[] isFullscreen = {false};
+        final boolean[] isPaused = {false};
+        final boolean[] isAudioOnly = {false};
+        final boolean[] prepared = {false};
+        final boolean[] seekingInDlg = {false};
+        final MediaPlayer[] audioOnlyMp = {null};
+        final Handler dlgTicker = new Handler(Looper.getMainLooper());
+        final long[] localSeq = {0L};
+
+        final android.app.Dialog dlg = new android.app.Dialog(this);
+        dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+
+        final LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(UiKit.bg(prefs));
+        int pad = UiKit.dp(this, 12);
+        root.setPadding(pad, pad, pad, pad);
+
+        final TextView tvTitle = new TextView(this);
+        tvTitle.setTextColor(UiKit.textPrimary(prefs));
+        tvTitle.setTextSize(15);
+        tvTitle.setTypeface(null, Typeface.BOLD);
+        tvTitle.setMaxLines(2);
+        tvTitle.setEllipsize(TextUtils.TruncateAt.END);
+        root.addView(tvTitle);
+
+        final TextView tvMeta = new TextView(this);
+        tvMeta.setTextColor(UiKit.textMuted(prefs));
+        tvMeta.setTextSize(12);
+        tvMeta.setPadding(0, UiKit.dp(this, 3), 0, UiKit.dp(this, 8));
+        root.addView(tvMeta);
+
+        final FrameLayout videoStage = new FrameLayout(this);
+        videoStage.setBackgroundColor(Color.BLACK);
+        final LinearLayout.LayoutParams stageNormalLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, UiKit.dp(this, 220));
+        final LinearLayout.LayoutParams stageFullLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
+        root.addView(videoStage, stageNormalLp);
+
+        final VideoView vv = new VideoView(this);
+        FrameLayout.LayoutParams vvLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER);
+        videoStage.addView(vv, vvLp);
+
+        final TextView tvStageOverlay = new TextView(this);
+        tvStageOverlay.setTextColor(Color.WHITE);
+        tvStageOverlay.setTextSize(13);
+        tvStageOverlay.setGravity(Gravity.CENTER);
+        tvStageOverlay.setBackgroundColor(Color.parseColor("#88000000"));
+        tvStageOverlay.setPadding(UiKit.dp(this, 12), UiKit.dp(this, 12), UiKit.dp(this, 12), UiKit.dp(this, 12));
+        videoStage.addView(tvStageOverlay, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        LinearLayout seekRow = new LinearLayout(this);
+        seekRow.setOrientation(LinearLayout.HORIZONTAL);
+        seekRow.setGravity(Gravity.CENTER_VERTICAL);
+        seekRow.setPadding(0, UiKit.dp(this, 8), 0, UiKit.dp(this, 4));
+        final SeekBar sbDlg = new SeekBar(this);
+        final TextView tvDlgTime = new TextView(this);
+        tvDlgTime.setTextColor(UiKit.textMuted(prefs));
+        tvDlgTime.setTextSize(11);
+        tvDlgTime.setText("0:00 / 0:00");
+        seekRow.addView(sbDlg, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        seekRow.addView(tvDlgTime);
+        root.addView(seekRow);
+
+        // Baris Kontrol Media: Sebelumnya | Putar/Jeda | Berikutnya | Layar Penuh
+        LinearLayout mediaBtns = new LinearLayout(this);
+        mediaBtns.setOrientation(LinearLayout.HORIZONTAL);
+        mediaBtns.setPadding(0, UiKit.dp(this, 4), 0, UiKit.dp(this, 6));
+
+        final Button btnPrev = UiKit.makePillButton(this, "⏮ Sebelumnya", UiKit.surfaceAlt(prefs), UiKit.textPrimary(prefs), null);
+        final Button btnPlayPause = UiKit.makePillButton(this, "⏸ Jeda", UiKit.ACCENT_AI, Color.WHITE, null);
+        final Button btnNext = UiKit.makePillButton(this, "Berikutnya ⏭", UiKit.surfaceAlt(prefs), UiKit.textPrimary(prefs), null);
+        final Button btnFull = UiKit.makePillButton(this, "⛶ Penuh", UiKit.ACCENT_OFFICE, Color.WHITE, null);
+
+        btnPrev.setContentDescription("Lagu atau video sebelumnya");
+        btnPlayPause.setContentDescription("Putar atau jeda");
+        btnNext.setContentDescription("Lagu atau video berikutnya");
+        btnFull.setContentDescription("Masuk atau keluar layar penuh");
+
+        LinearLayout.LayoutParams mpGap = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        mpGap.setMargins(0, 0, UiKit.dp(this, 4), 0);
+        mediaBtns.addView(btnPrev, mpGap);
+        mediaBtns.addView(btnPlayPause, mpGap);
+        mediaBtns.addView(btnNext, mpGap);
+        mediaBtns.addView(btnFull, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(mediaBtns);
+
+        // Baris Aksi Bawah: Unduh Lagu Ini | Kembali
+        LinearLayout actionBtns = new LinearLayout(this);
+        actionBtns.setOrientation(LinearLayout.HORIZONTAL);
+        final Button btnDownloadNow = UiKit.makePillButton(this, "⬇ Unduh Lagu Ini", UiKit.ACCENT_KB, Color.WHITE, null);
+        final Button btnClose = UiKit.makePillButton(this, "← Kembali", UiKit.surfaceAlt(prefs), UiKit.textPrimary(prefs), null);
+        btnDownloadNow.setContentDescription("Unduh lagu atau video yang sedang diputar");
+        btnClose.setContentDescription("Kembali dan tutup pemutar");
+
+        LinearLayout.LayoutParams actGap = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.5f);
+        actGap.setMargins(0, 0, UiKit.dp(this, 6), 0);
+        actionBtns.addView(btnDownloadNow, actGap);
+        actionBtns.addView(btnClose, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(actionBtns);
+
+        dlg.setContentView(root);
+        if (dlg.getWindow() != null) {
+            int w = (int) (getResources().getDisplayMetrics().widthPixels * 0.94f);
+            dlg.getWindow().setLayout(w, android.view.WindowManager.LayoutParams.WRAP_CONTENT);
+        }
+
+        final Runnable stopCurrentPlayback = () -> {
+            prepared[0] = false;
+            isPaused[0] = false;
+            try { vv.stopPlayback(); } catch (Throwable ignored) {}
+            if (audioOnlyMp[0] != null) {
+                try { audioOnlyMp[0].stop(); } catch (Throwable ignored) {}
+                try { audioOnlyMp[0].release(); } catch (Throwable ignored) {}
+                audioOnlyMp[0] = null;
+            }
+        };
+
+        final Runnable ticker = new Runnable() {
+            @Override public void run() {
+                if (dlg.isShowing() && prepared[0] && !seekingInDlg[0]) {
+                    try {
+                        int pos = isAudioOnly[0]
+                                ? (audioOnlyMp[0] != null ? audioOnlyMp[0].getCurrentPosition() : 0)
+                                : vv.getCurrentPosition();
+                        int dur = isAudioOnly[0]
+                                ? (audioOnlyMp[0] != null ? audioOnlyMp[0].getDuration() : 0)
+                                : vv.getDuration();
+                        if (dur > 0) sbDlg.setMax(dur);
+                        sbDlg.setProgress(Math.max(0, pos));
+                        tvDlgTime.setText(MediaDownloaderEngine.formatDuration(pos / 1000)
+                                + " / " + MediaDownloaderEngine.formatDuration(Math.max(0, dur) / 1000));
+                    } catch (Throwable ignored) {}
+                }
+                if (dlg.isShowing()) dlgTicker.postDelayed(this, 350);
+            }
+        };
+
+        final Runnable[] loadTrackRef = new Runnable[1];
+        loadTrackRef[0] = () -> {
+            final int idx = curIdx[0];
+            final MediaDownloaderEngine.MediaItem cur = playlist.get(idx);
+            stopCurrentPlayback.run();
+            final long mySeq = ++localSeq[0];
+            activePreviewSeq.set(mySeq);
+
+            tvTitle.setText(cur.title);
+            String posInfo = playlist.size() > 1 ? ("Item " + (idx + 1) + "/" + playlist.size() + " • ") : "";
+            tvMeta.setText(posInfo + cur.sourceKind
+                    + (cur.uploader.isEmpty() ? "" : (" • " + cur.uploader))
+                    + (cur.durationText.isEmpty() ? "" : (" • " + cur.durationText)));
+            btnPrev.setEnabled(idx > 0);
+            btnNext.setEnabled(idx < playlist.size() - 1);
+            btnPrev.setAlpha(idx > 0 ? 1f : 0.45f);
+            btnNext.setAlpha(idx < playlist.size() - 1 ? 1f : 0.45f);
+            btnPlayPause.setText("Memuat...");
+            btnPlayPause.setEnabled(false);
+            sbDlg.setProgress(0);
+            tvDlgTime.setText("0:00 / 0:00");
+            vv.setVisibility(View.VISIBLE);
+            tvStageOverlay.setVisibility(View.VISIBLE);
+            tvStageOverlay.setText("Menyiapkan stream cepat...\n" + cur.title);
+            OfficeUtils.announce(tvTitle, "Memuat " + cur.title);
+
+            // Prewarm track berikutnya agar saat tekan Berikutnya langsung 0.1 detik bunyi!
+            if (idx + 1 < playlist.size()) {
+                MediaDownloaderEngine.prewarmPreviewsAsync(this,
+                        Collections.singletonList(playlist.get(idx + 1)), 1);
+            }
+
+            scanExecutor.submit(() -> {
+                try {
+                    MediaDownloaderEngine.PreviewResult pr = MediaDownloaderEngine.fetchPreviewResult(
+                            this, cur.webpageUrl, true, "dlgprev_" + mySeq);
+                    mainHandler.post(() -> {
+                        if (!dlg.isShowing() || localSeq[0] != mySeq || isFinishing()) return;
+                        isAudioOnly[0] = !pr.hasVideo;
+                        if (pr.hasVideo) {
+                            vv.setVisibility(View.VISIBLE);
+                            tvStageOverlay.setText("Menghubungkan video real-time...");
+                            if (pr.url.startsWith("http://127.0.0.1:") || pr.userAgent.isEmpty()) {
+                                vv.setVideoURI(Uri.parse(pr.url));
+                            } else {
+                                Map<String, String> h = new HashMap<>();
+                                h.put("User-Agent", pr.userAgent);
+                                vv.setVideoURI(Uri.parse(pr.url), h);
+                            }
+                            vv.setOnPreparedListener(mp -> {
+                                if (!dlg.isShowing() || localSeq[0] != mySeq) return;
+                                prepared[0] = true;
+                                isPaused[0] = false;
+                                tvStageOverlay.setVisibility(View.GONE);
+                                btnPlayPause.setEnabled(true);
+                                btnPlayPause.setText("⏸ Jeda");
+                                int dur = Math.max(1, mp.getDuration());
+                                sbDlg.setMax(dur);
+                                vv.start();
+                            });
+                            vv.setOnCompletionListener(mp -> {
+                                isPaused[0] = true;
+                                btnPlayPause.setText("▶ Putar");
+                                if (curIdx[0] < playlist.size() - 1) {
+                                    curIdx[0]++;
+                                    loadTrackRef[0].run();
+                                }
+                            });
+                            vv.setOnErrorListener((mp, what, extra) -> {
+                                if (localSeq[0] != mySeq) return true;
+                                tvStageOverlay.setVisibility(View.VISIBLE);
+                                tvStageOverlay.setText("Gagal memutar video (" + what + "/" + extra + ").\nKetuk Unduh Lagu Ini atau Berikutnya.");
+                                btnPlayPause.setEnabled(false);
+                                btnPlayPause.setText("▶ Putar");
+                                return true;
+                            });
+                        } else {
+                            vv.setVisibility(View.GONE);
+                            tvStageOverlay.setVisibility(View.VISIBLE);
+                            tvStageOverlay.setText("♫ Memutar Audio Streaming\n" + cur.title);
+                            try {
+                                MediaPlayer mp = new MediaPlayer();
+                                audioOnlyMp[0] = mp;
+                                mp.setAudioAttributes(new AudioAttributes.Builder()
+                                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                                        .setUsage(AudioAttributes.USAGE_MEDIA).build());
+                                mp.setDataSource(MediaDownloaderActivity.this, Uri.parse(pr.url));
+                                mp.setOnPreparedListener(m -> {
+                                    if (!dlg.isShowing() || localSeq[0] != mySeq) return;
+                                    prepared[0] = true;
+                                    isPaused[0] = false;
+                                    btnPlayPause.setEnabled(true);
+                                    btnPlayPause.setText("⏸ Jeda");
+                                    sbDlg.setMax(Math.max(1, m.getDuration()));
+                                    m.start();
+                                });
+                                mp.setOnCompletionListener(m -> {
+                                    isPaused[0] = true;
+                                    btnPlayPause.setText("▶ Putar");
+                                    if (curIdx[0] < playlist.size() - 1) {
+                                        curIdx[0]++;
+                                        loadTrackRef[0].run();
+                                    }
+                                });
+                                mp.setOnErrorListener((m, w, e) -> {
+                                    tvStageOverlay.setText("Stream audio gagal diputar.");
+                                    btnPlayPause.setEnabled(false);
+                                    return true;
+                                });
+                                mp.prepareAsync();
+                            } catch (Throwable err) {
+                                tvStageOverlay.setText("Gagal membuka audio: " + err.getMessage());
+                            }
+                        }
+                    });
+                } catch (final Throwable err) {
+                    mainHandler.post(() -> {
+                        if (!dlg.isShowing() || localSeq[0] != mySeq || isFinishing()) return;
+                        tvStageOverlay.setVisibility(View.VISIBLE);
+                        tvStageOverlay.setText("Pratinjau gagal: " + err.getMessage());
+                        btnPlayPause.setEnabled(false);
+                        btnPlayPause.setText("▶ Putar");
+                    });
+                }
+            });
+        };
+
+        sbDlg.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                if (fromUser && prepared[0]) {
+                    try {
+                        if (isAudioOnly[0] && audioOnlyMp[0] != null) audioOnlyMp[0].seekTo(progress);
+                        else vv.seekTo(progress);
+                    } catch (Throwable ignored) {}
+                }
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) { seekingInDlg[0] = true; }
+            @Override public void onStopTrackingTouch(SeekBar seekBar) { seekingInDlg[0] = false; }
+        });
+
+        btnPrev.setOnClickListener(v -> {
+            if (curIdx[0] > 0) {
+                curIdx[0]--;
+                loadTrackRef[0].run();
             }
         });
+        btnNext.setOnClickListener(v -> {
+            if (curIdx[0] < playlist.size() - 1) {
+                curIdx[0]++;
+                loadTrackRef[0].run();
+            }
+        });
+        btnPlayPause.setOnClickListener(v -> {
+            if (!prepared[0]) return;
+            try {
+                if (isAudioOnly[0] && audioOnlyMp[0] != null) {
+                    if (audioOnlyMp[0].isPlaying()) {
+                        audioOnlyMp[0].pause();
+                        isPaused[0] = true;
+                        btnPlayPause.setText("▶ Putar");
+                    } else {
+                        audioOnlyMp[0].start();
+                        isPaused[0] = false;
+                        btnPlayPause.setText("⏸ Jeda");
+                    }
+                } else {
+                    if (vv.isPlaying()) {
+                        vv.pause();
+                        isPaused[0] = true;
+                        btnPlayPause.setText("▶ Putar");
+                    } else {
+                        vv.start();
+                        isPaused[0] = false;
+                        btnPlayPause.setText("⏸ Jeda");
+                    }
+                }
+            } catch (Throwable ignored) {}
+        });
+        btnFull.setOnClickListener(v -> {
+            isFullscreen[0] = !isFullscreen[0];
+            if (isFullscreen[0]) {
+                btnFull.setText("⛶ Normal");
+                videoStage.setLayoutParams(stageFullLp);
+                if (dlg.getWindow() != null) {
+                    dlg.getWindow().setLayout(
+                            android.view.WindowManager.LayoutParams.MATCH_PARENT,
+                            android.view.WindowManager.LayoutParams.MATCH_PARENT);
+                }
+            } else {
+                btnFull.setText("⛶ Penuh");
+                videoStage.setLayoutParams(stageNormalLp);
+                if (dlg.getWindow() != null) {
+                    int w = (int) (getResources().getDisplayMetrics().widthPixels * 0.94f);
+                    dlg.getWindow().setLayout(w, android.view.WindowManager.LayoutParams.WRAP_CONTENT);
+                }
+            }
+        });
+        btnDownloadNow.setOnClickListener(v -> {
+            MediaDownloaderEngine.MediaItem cur = playlist.get(curIdx[0]);
+            enqueueList(Collections.singletonList(cur));
+            Toast.makeText(this, "Mengunduh: " + cur.title, Toast.LENGTH_SHORT).show();
+        });
+        btnClose.setOnClickListener(v -> dlg.dismiss());
+
+        dlg.setOnDismissListener(d -> {
+            localSeq[0]++;
+            dlgTicker.removeCallbacks(ticker);
+            stopCurrentPlayback.run();
+        });
+
+        dlg.show();
+        dlgTicker.postDelayed(ticker, 350);
+        loadTrackRef[0].run();
     }
 
     private void updateDialogPreviewBanner(String text, boolean canToggle, boolean show) {

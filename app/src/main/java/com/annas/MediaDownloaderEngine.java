@@ -28,6 +28,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import kotlin.Unit;
 
@@ -350,6 +352,7 @@ public final class MediaDownloaderEngine {
         public String userAgent = "";
         public final Map<String, String> headers = new HashMap<>();
         public boolean fromYtDlp = false;
+        public boolean hasVideo = true;
     }
 
     private static final class CachedPreview {
@@ -359,9 +362,31 @@ public final class MediaDownloaderEngine {
     }
 
     private static final ConcurrentHashMap<String, CachedPreview> PREVIEW_CACHE = new ConcurrentHashMap<>();
+    private static final ExecutorService PREWARM_POOL = Executors.newFixedThreadPool(2);
+
+    /** Memanaskan URL pratinjau + 256 KB buffer untuk 1..2 item teratas agar klik Putar terasa instan (< 1 detik). */
+    public static void prewarmPreviewsAsync(final Context ctx, final List<MediaItem> items, final int maxCount) {
+        if (ctx == null || items == null || items.isEmpty()) return;
+        final Context appCtx = ctx.getApplicationContext();
+        int n = Math.min(maxCount, items.size());
+        for (int i = 0; i < n; i++) {
+            final MediaItem it = items.get(i);
+            if (it == null || TextUtils.isEmpty(it.webpageUrl)) continue;
+            // Prewarm Java Innertube hanya untuk YouTube agar tidak membebani Python CPU saat browsing list non-YT
+            if (!YouTubeFastBridge.isYouTubeUrlOrSearch(it.webpageUrl)) continue;
+            final String key = "P:" + it.webpageUrl;
+            CachedPreview cur = PREVIEW_CACHE.get(key);
+            if (cur != null && System.currentTimeMillis() < cur.expiresAt) continue;
+            PREWARM_POOL.submit(() -> {
+                try {
+                    fetchPreviewResult(appCtx, it.webpageUrl, true, "prewarm_" + Math.abs(it.webpageUrl.hashCode()));
+                } catch (Throwable ignored) {}
+            });
+        }
+    }
 
     public static PreviewResult fetchPreviewResult(Context ctx, String mediaUrl, boolean wantVideo, String processId) throws Exception {
-        String cacheKey = (wantVideo ? "V:" : "A:") + mediaUrl;
+        String cacheKey = "P:" + mediaUrl;
         CachedPreview cached = PREVIEW_CACHE.get(cacheKey);
         if (cached != null && System.currentTimeMillis() < cached.expiresAt && !TextUtils.isEmpty(cached.result.url)) {
             return cached.result;
@@ -369,14 +394,15 @@ public final class MediaDownloaderEngine {
 
         if (YouTubeFastBridge.isYouTubeUrlOrSearch(mediaUrl)) {
             try {
-                YouTubeFastBridge.StreamSpec spec = YouTubeFastBridge.fetchFastStreamSpec(
-                        mediaUrl, wantVideo, 480, MODE_AUDIO_M4A, 128);
-                String u = wantVideo ? spec.videoUrl : spec.audioUrl;
+                YouTubeFastBridge.StreamSpec spec = YouTubeFastBridge.fetchFastPreviewSpec(mediaUrl);
+                boolean vidOk = spec.progressiveSingleFile && !TextUtils.isEmpty(spec.videoUrl);
+                String u = vidOk ? spec.videoUrl : spec.audioUrl;
                 if (!TextUtils.isEmpty(u)) {
                     PreviewResult pr = new PreviewResult();
+                    pr.hasVideo = vidOk;
                     pr.userAgent = spec.userAgent;
                     if (!TextUtils.isEmpty(spec.userAgent)) pr.headers.put("User-Agent", spec.userAgent);
-                    // Pre-buffer 256 KB + chunked Range 512 KB agar Audio/Video langsung bunyi < 3 detik
+                    // Pre-buffer 256 KB di RAM + async pre-fetch 1.5 MB berikutnya agar play < 1 detik
                     pr.url = LocalStreamProxy.getInstance().registerStreamWithPrefetch(u, pr.headers);
                     PREVIEW_CACHE.put(cacheKey, new CachedPreview(pr, System.currentTimeMillis() + 8 * 60 * 1000L));
                     return pr;
@@ -402,11 +428,8 @@ public final class MediaDownloaderEngine {
         req.addOption("--socket-timeout", 8);
         req.addOption("--extractor-args", "youtube:player_client=android,ios");
         req.addOption("--dump-single-json");
-        if (wantVideo) {
-            req.addOption("-f", "best[height<=480][ext=mp4]/best[ext=mp4]/best");
-        } else {
-            req.addOption("-f", "bestaudio[ext=m4a]/bestaudio/best");
-        }
+        // Utamakan video+audio MP4 jika tersedia agar bisa tampil real-time di Player Dialog, atau audio terbaik
+        req.addOption("-f", "best[height<=480][ext=mp4]/best[ext=mp4]/bestaudio[ext=m4a]/bestaudio/best");
         YoutubeDLResponse resp = YoutubeDL.getInstance().execute(req, processId, null);
         String out = resp != null ? resp.getOut() : "";
         if (out != null && !out.trim().isEmpty()) {
@@ -415,6 +438,7 @@ public final class MediaDownloaderEngine {
                 JSONObject root = new JSONObject(jsonStr);
                 String streamUrl = root.optString("url", "").trim();
                 JSONObject hdrObj = root.optJSONObject("http_headers");
+                String vcodec = root.optString("vcodec", "");
                 if (streamUrl.isEmpty() && root.has("requested_formats")) {
                     JSONArray rf = root.optJSONArray("requested_formats");
                     if (rf != null && rf.length() > 0) {
@@ -422,12 +446,15 @@ public final class MediaDownloaderEngine {
                         if (first != null) {
                             streamUrl = first.optString("url", "").trim();
                             if (hdrObj == null) hdrObj = first.optJSONObject("http_headers");
+                            vcodec = first.optString("vcodec", vcodec);
                         }
                     }
                 }
                 if (streamUrl.startsWith("http://") || streamUrl.startsWith("https://")) {
                     PreviewResult pr = new PreviewResult();
                     pr.fromYtDlp = true;
+                    String srcKind = detectSourceKind(mediaUrl);
+                    pr.hasVideo = !"SoundCloud".equalsIgnoreCase(srcKind) && !"none".equalsIgnoreCase(vcodec);
                     if (hdrObj != null) {
                         Iterator<String> keys = hdrObj.keys();
                         while (keys.hasNext()) {

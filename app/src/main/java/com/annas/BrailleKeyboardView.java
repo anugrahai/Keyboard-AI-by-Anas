@@ -82,6 +82,20 @@ public class BrailleKeyboardView extends View {
         "TTS karakter + kata",
         "Bersihkan semua teks"
     };
+    private static final String[] GRANULARITY_NAMES_AR = {
+        "أحرف",
+        "كلمات",
+        "أسطر",
+        "فقرات",
+        "الحافظة",
+        "نسخ",
+        "لصق",
+        "إيقاف النطق",
+        "نطق الحروف",
+        "نطق الكلمات",
+        "نطق الحروف والكلمات",
+        "مسح النص"
+    };
 
     private OnBrailleActionListener listener;
     private SharedPreferences prefs;
@@ -839,27 +853,32 @@ public class BrailleKeyboardView extends View {
             canvas.drawText(String.valueOf(dotNumbers[i]), cx, ty, dotTextPaint);
         }
 
-        // Status & Tombol di Bar Bawah Layar
+        // Status & Tombol di Bar Bawah Layar (100% Arab saat mode Arab aktif)
         boolean arabicScript = prefs != null && "arabic".equals(prefs.getString("keyboard_script", "latin"));
-        String statusText = (arabicScript ? "ع " : "⠃ ") + GRANULARITY_NAMES[currentGranularity];
-        if (arabicScript) statusText += " (Arab)";
-        if (isNumberMode) statusText += " (Angka)";
-        if (isCaps) statusText += " (Shift)";
+        String statusText;
+        if (arabicScript) {
+            statusText = "ع " + GRANULARITY_NAMES_AR[currentGranularity];
+            if (isNumberMode) statusText += " (أرقام)";
+        } else {
+            statusText = "⠃ " + GRANULARITY_NAMES[currentGranularity];
+            if (isNumberMode) statusText += " (Angka)";
+            if (isCaps) statusText += " (Shift)";
+        }
         canvas.drawText(statusText, TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 12, getResources().getDisplayMetrics()),
                 h - TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 18, getResources().getDisplayMetrics()), headerTextPaint);
 
         float corner = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 13, getResources().getDisplayMetrics());
         canvas.drawRoundRect(btnSettingsRect, corner, corner, pillBtnPaint);
         float setY = btnSettingsRect.centerY() - ((pillTextPaint.descent() + pillTextPaint.ascent()) / 2f);
-        canvas.drawText("Setelan", btnSettingsRect.centerX(), setY, pillTextPaint);
+        canvas.drawText(arabicScript ? "إعدادات" : "Setelan", btnSettingsRect.centerX(), setY, pillTextPaint);
 
         canvas.drawRoundRect(btnCalibRect, corner, corner, pillBtnPaint);
         float calibY = btnCalibRect.centerY() - ((pillTextPaint.descent() + pillTextPaint.ascent()) / 2f);
-        canvas.drawText("Kalibrasi", btnCalibRect.centerX(), calibY, pillTextPaint);
+        canvas.drawText(arabicScript ? "معايرة" : "Kalibrasi", btnCalibRect.centerX(), calibY, pillTextPaint);
 
         canvas.drawRoundRect(btnEmojiRect, corner, corner, pillBtnPaint);
         float ey = btnEmojiRect.centerY() - ((pillTextPaint.descent() + pillTextPaint.ascent()) / 2f);
-        canvas.drawText(arabicScript ? "ع+ Tajwid" : "😊 Emoji", btnEmojiRect.centerX(), ey, pillTextPaint);
+        canvas.drawText(arabicScript ? "تشكيل" : "😊 Emoji", btnEmojiRect.centerX(), ey, pillTextPaint);
     }
 
     private boolean isArabicScriptMode() {
@@ -895,7 +914,7 @@ public class BrailleKeyboardView extends View {
         float corner = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 13, getResources().getDisplayMetrics());
         canvas.drawRoundRect(btnEmojiRect, corner, corner, pillBtnPaint);
         float qy = btnEmojiRect.centerY() - ((pillTextPaint.descent() + pillTextPaint.ascent()) / 2f);
-        canvas.drawText(arMode ? "ع Braille" : "⠃ Braille", btnEmojiRect.centerX(), qy, pillTextPaint);
+        canvas.drawText(arMode ? "برايل" : "⠃ Braille", btnEmojiRect.centerX(), qy, pillTextPaint);
 
         float topY = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 38, getResources().getDisplayMetrics());
         float bottomMargin = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 50, getResources().getDisplayMetrics());
@@ -933,7 +952,9 @@ public class BrailleKeyboardView extends View {
             }
         }
 
-        String footerInfo = "Hal " + (emojiPage + 1) + "/" + pages.length + " • 1 jari geser: pilih • Klik 1x: dengar • Klik 2x: masukkan • 2 jari: hal";
+        String footerInfo = arMode
+                ? ("صفحة " + (emojiPage + 1) + "/" + pages.length)
+                : ("Hal " + (emojiPage + 1) + "/" + pages.length + " • 1 jari geser: pilih • Klik 1x: dengar • Klik 2x: masukkan • 2 jari: hal");
         canvas.drawText(footerInfo, w * 0.5f, h - TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 12, getResources().getDisplayMetrics()), emojiLabelPaint);
     }
 
@@ -1158,7 +1179,7 @@ public class BrailleKeyboardView extends View {
                         emojiPage = 0;
                         hoveredEmojiIndex = 0;
                         speakTTS(isArabicScriptMode()
-                                ? "Simbol Arab dan Tajwid. " + activeGridPageNames()[0]
+                                ? activeGridPageNames()[0]
                                 : "Mode emoji. Halaman 1", true);
                     } else if (btnCalibRect.contains(hoverStartX, hoverStartY)) {
                         startCalibration();
@@ -1274,7 +1295,7 @@ public class BrailleKeyboardView extends View {
                         emojiPage = 0;
                         hoveredEmojiIndex = 0;
                         speakTTS(isArabicScriptMode()
-                                ? "Simbol Arab dan Tajwid. " + activeGridPageNames()[0]
+                                ? activeGridPageNames()[0]
                                 : "Mode emoji. Halaman 1", true);
                         invalidate();
                         return true;
@@ -1610,7 +1631,7 @@ public class BrailleKeyboardView extends View {
                     lastEmojiTapTime = 0L;
                     vibrate(30);
                     playAudio();
-                    speakTTS("Kembali ke papan ketik Braille", true);
+                    speakTTS(isArabicScriptMode() ? "العودة إلى لوحة برايل العربية" : "Kembali ke papan ketik Braille", true);
                     invalidate();
                     return true;
                 }
@@ -1650,7 +1671,7 @@ public class BrailleKeyboardView extends View {
                             if (emj != null && !emj.isEmpty()) {
                                 speakTTS(speakGridSymbol(emj), true);
                             } else {
-                                speakTTS("Kosong", true);
+                                speakTTS(isArabicScriptMode() ? "فارغ" : "Kosong", true);
                             }
                         }
                     } else {
@@ -1660,11 +1681,11 @@ public class BrailleKeyboardView extends View {
                             isEmojiMode = false;
                             vibrate(30);
                             playAudio();
-                            speakTTS("Kembali ke papan ketik Braille", true);
+                            speakTTS(isArabicScriptMode() ? "العودة إلى لوحة برايل العربية" : "Kembali ke papan ketik Braille", true);
                         } else {
                             // Usap ke Bawah 1 Jari: Sembunyikan Keyboard
                             vibrate(30);
-                            speakTTS("Keyboard disembunyikan", true);
+                            speakTTS(isArabicScriptMode() ? "تم إخفاء لوحة المفاتيح" : "Keyboard disembunyikan", true);
                             final OnBrailleActionListener l = listener;
                             post(new Runnable() {
                                 @Override public void run() {
@@ -1877,7 +1898,7 @@ public class BrailleKeyboardView extends View {
                             vibrate(40);
                             playAudio();
                             speakTTS(isArabicScriptMode()
-                                    ? "Simbol Arab dan Tajwid. " + activeGridPageNames()[0]
+                                    ? activeGridPageNames()[0]
                                     : "Mode emoji. Halaman 1", true);
                         }
                     } else if (maxPointerCountInStroke >= 2) {
@@ -1888,7 +1909,7 @@ public class BrailleKeyboardView extends View {
                         vibrate(40);
                         playAudio();
                         speakTTS(isArabicScriptMode()
-                                ? "Simbol Arab dan Tajwid. " + activeGridPageNames()[0]
+                                ? activeGridPageNames()[0]
                                 : "Mode emoji. Halaman 1", true);
                     } else {
                         // 1 JARI KE KANAN
