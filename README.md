@@ -1,6 +1,6 @@
 # Smart Tools and Typing AI by Anas (`Keyboard AI by Anas`)
 
-**Versi Terbaru:** v36.3  
+**Versi Terbaru:** v36.4  
 **Developer:** Anugerah Anas  
 **Nama Layanan Keyboard & Aksesibilitas:** `Keyboard AI by Anas`  
 **Nama Aplikasi (Launcher & Suite Alat Cerdas):** `Smart Tools and Typing AI by Anas`
@@ -9,7 +9,8 @@ Aplikasi all-in-one Android yang menggabungkan **Keyboard AI & Braille Aksesibel
 
 ---
 
-## Pembaruan Utama v36.0 – v36.3
+## Pembaruan Utama v36.0 – v36.4
+- **DeepSeek ASR (`deepseek-asr`) di Input Suara Final (v36.4)**: Dukungan transkripsi suara langsung via endpoint resmi `POST https://api.deepseek.com/v1/tools/asr` dengan encoding WAV 16-bit PCM 16 kHz otomatis (mendukung Bahasa Indonesia, Arab, Inggris, Melayu, Mandarin, dll).
 - **Dialog Pemutar Media Real-Time & Pre-Warming ~1 Detik (v36.3)**: Ketuk `Putar Dulu` membuka Dialog Pemutar lengkap (Video Real-Time + Audio, Fullscreen, SeekBar, Putar/Jeda, Sebelumnya/Berikutnya, Unduh Lagu Ini, Kembali), ditopang async chunk #2 `LocalStreamProxy` (1,5 MB) & 8-thread Range download.
 - **Mode Arab 100% Arab Murni (v36.3)**: Menghapus seluruh label Latin di Keyboard Arab QWERTY & Braille (`مسافة`, `١٢٣`, `الوقف`, `تشكيل`, `صفحة`, dan TTS harakat/tajwid berbahasa Arab asli untuk Screen Reader Arab) dengan tata letak Arabic 101 standar orang awas & tajwid Al-Qur'an lengkap.
 - **Pratinjau 1–3 Detik & Download 6-Thread Range (v36.2)**: `LocalStreamProxy` pre-buffer 256 KB + chunked Range 512 KB anti-throttle & anti-403, plus jalur unduh cepat 6-thread paralel langsung ke `YouTubeFastBridge`.

@@ -89,6 +89,7 @@ public class KeyboardService extends InputMethodService implements CustomKeyboar
     private MicHelper.PcmWhisperRecorder offlinePcmRecorder = null;
     private File offlinePcmFile = null;
     private boolean recordingOfflineWhisper = false;
+    private boolean recordingDeepSeekAsr = false;
     private boolean isRecordingWhisper = false;
     private String googleLastPartial = "";
     private boolean isRecordingGoogle = false;
@@ -3355,6 +3356,7 @@ public class KeyboardService extends InputMethodService implements CustomKeyboar
             if (isRecordingWhisper) {
                 isRecordingWhisper = false;
                 recordingOfflineWhisper = false;
+                recordingDeepSeekAsr = false;
                 sembunyikanIndikatorMic();
                 try {
                     if (mediaRecorder != null) {
@@ -3885,17 +3887,21 @@ public class KeyboardService extends InputMethodService implements CustomKeyboar
                 offlinePcmRecorder = null;
             }
 
-            if (WhisperOfflineManager.isOfflineProvider(prefs)) {
-                offlinePcmFile = new File(getCacheDir(), "whisper_offline_tmp.pcm");
+            boolean isOfflineStt = WhisperOfflineManager.isOfflineProvider(prefs);
+            boolean isDeepSeekStt = !isOfflineStt && "DeepSeek".equals(prefs.getString("whisperProvider", "Google Gemini"));
+            if (isOfflineStt || isDeepSeekStt) {
+                offlinePcmFile = new File(getCacheDir(), isDeepSeekStt ? "whisper_deepseek_tmp.pcm" : "whisper_offline_tmp.pcm");
                 offlinePcmRecorder = new MicHelper.PcmWhisperRecorder();
                 if (!offlinePcmRecorder.start(this, prefs, offlinePcmFile)) {
                     offlinePcmRecorder = null;
                     offlinePcmFile = null;
                     throw new Exception("Android menolak semua sumber mikrofon");
                 }
-                recordingOfflineWhisper = true;
+                recordingOfflineWhisper = isOfflineStt;
+                recordingDeepSeekAsr = isDeepSeekStt;
             } else {
                 recordingOfflineWhisper = false;
+                recordingDeepSeekAsr = false;
                 int bitRatePref = UiKit.readIntPref(prefs, "audio_bitrate", 128);
                 if (bitRatePref < 16) bitRatePref = 128;
                 int bitRate = bitRatePref * 1000;
@@ -3929,7 +3935,9 @@ public class KeyboardService extends InputMethodService implements CustomKeyboar
     private void stopRekamWhisper() {
         sembunyikanIndikatorMic();
         final boolean wasOffline = recordingOfflineWhisper;
+        final boolean wasDeepSeek = recordingDeepSeekAsr;
         recordingOfflineWhisper = false;
+        recordingDeepSeekAsr = false;
         File stoppedPcm = null;
         try {
             if (mediaRecorder != null) {
@@ -3958,6 +3966,7 @@ public class KeyboardService extends InputMethodService implements CustomKeyboar
             final File finalPcmFile = stoppedPcm;
             aiThread = new Thread(new Runnable() {
                 @Override public void run() {
+                    File deepSeekWavFile = null;
                     try {
                         String hasilTranskrip = "";
                         if (wasOffline) {
@@ -3966,6 +3975,26 @@ public class KeyboardService extends InputMethodService implements CustomKeyboar
                             }
                             hasilTranskrip = WhisperOfflineManager.transcribePcmFile(
                                     KeyboardService.this, prefs, finalPcmFile.getAbsolutePath());
+                            if (Thread.currentThread().isInterrupted()) return;
+                            if (hasilTranskrip == null || hasilTranskrip.trim().isEmpty()) {
+                                new Handler(Looper.getMainLooper()).post(() -> {
+                                    setMicButtonState(false);
+                                    Toast.makeText(KeyboardService.this, "Tidak ada ucapan terdeteksi.", Toast.LENGTH_SHORT).show();
+                                });
+                                return;
+                            }
+                        } else if (wasDeepSeek) {
+                            if (finalPcmFile == null || !finalPcmFile.exists() || finalPcmFile.length() == 0) {
+                                throw new Exception("Berkas audio sementara tidak ditemukan.");
+                            }
+                            if (finalPcmFile.length() > 7_900_000L) {
+                                throw new Exception("Audio DeepSeek maksimal 120 detik (8 MiB).");
+                            }
+                            String wKey = AiEngine.resolveApiKey(KeyboardService.this, prefs, "DeepSeek");
+                            if (wKey.isEmpty()) throw new Exception("API key DeepSeek belum diisi, bro!");
+                            deepSeekWavFile = new File(getCacheDir(), "whisper_deepseek_tmp.wav");
+                            JaringanAPI.writePcmToWav(finalPcmFile, deepSeekWavFile, 16000);
+                            hasilTranskrip = JaringanAPI.kirimAudioKeDeepSeekASR(deepSeekWavFile.getAbsolutePath(), wKey);
                             if (Thread.currentThread().isInterrupted()) return;
                             if (hasilTranskrip == null || hasilTranskrip.trim().isEmpty()) {
                                 new Handler(Looper.getMainLooper()).post(() -> {
@@ -3995,11 +4024,11 @@ public class KeyboardService extends InputMethodService implements CustomKeyboar
                                 String urlStr = "https://api.openai.com/v1/audio/transcriptions";
                                 if (wProv.equals("Groq (Cepat)")) {
                                     urlStr = "https://api.groq.com/openai/v1/audio/transcriptions";
-                                    if (wMod == null || wMod.isEmpty() || wMod.startsWith("gemini") || wMod.equals("grok-stt")) {
+                                    if (wMod == null || wMod.isEmpty() || wMod.startsWith("gemini") || wMod.equals("grok-stt") || wMod.equals("deepseek-asr")) {
                                         wMod = "whisper-large-v3-turbo";
                                     }
                                 } else {
-                                    if (wMod == null || wMod.isEmpty() || wMod.startsWith("gemini") || wMod.equals("grok-stt")) {
+                                    if (wMod == null || wMod.isEmpty() || wMod.startsWith("gemini") || wMod.equals("grok-stt") || wMod.equals("deepseek-asr")) {
                                         wMod = "whisper-1";
                                     }
                                 }
@@ -4020,6 +4049,9 @@ public class KeyboardService extends InputMethodService implements CustomKeyboar
                             }
                         });
                     } finally {
+                        if (deepSeekWavFile != null && deepSeekWavFile.exists()) {
+                            try { deepSeekWavFile.delete(); } catch (Throwable ignored) {}
+                        }
                         if (finalPcmFile != null && finalPcmFile.exists()) {
                             try { finalPcmFile.delete(); } catch (Throwable ignored) {}
                         }

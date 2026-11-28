@@ -3706,6 +3706,7 @@ public class MainActivity extends Activity {
             final String[] provs = {
                     "Google Gemini",
                     "Transkripsi Gemini",
+                    "DeepSeek",
                     "Groq (Cepat)",
                     "Grok (xAI)",
                     "OpenAI",

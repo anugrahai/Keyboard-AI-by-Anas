@@ -1,7 +1,12 @@
-SMART TOOLS AND TYPING AI BY ANAS — DAFTAR UPDATE v36.3
+SMART TOOLS AND TYPING AI BY ANAS — DAFTAR UPDATE v36.4
 (Layanan Keyboard & Aksesibilitas: Keyboard AI by Anas)
 
-Pembaruan & Perbaikan v36.3:
+Pembaruan & Perbaikan v36.4:
+1. INTEGRASI DEEPSEEK ASR (WHISPER / INPUT SUARA FINAL):
+   - Menambahkan "DeepSeek" ke pilihan penyedia suara (STT / Whisper) di Menu Setelan AI & Pengaturan Utama (model `deepseek-asr`, endpoint `https://api.deepseek.com/v1/tools/asr`).
+   - Rekaman untuk DeepSeek ASR otomatis memakai jalur PCM 16 kHz mono dan dibungkus ke WAV 16-bit PCM sebelum dikirim agar 100% sesuai spesifikasi resmi DeepSeek (maks 8 MiB / 120 detik) dengan deteksi otomatis Bahasa Indonesia, Arab, Inggris, Melayu, dan multibahasa lainnya.
+
+2. PEMBARUAN RILIS v36.3 (TERMASUK DI DALAMNYA):
 1. DIALOG PEMUTAR MEDIA REAL-TIME LENGKAP & PRE-WARMING ~1 DETIK:
    - Ketuk "Putar Dulu" kini membuka Dialog Pemutar Media Pro lengkap dengan Video Real-Time + Audio langsung di dalam dialog, tombol Layar Penuh (Fullscreen) tanpa putus, SeekBar, Putar/Jeda, Sebelumnya/Berikutnya antar lagu, Unduh Lagu Ini langsung dari pemutar, serta Kembali.
    - Menambahkan Pre-warming otomatis item teratas setelah scan/search + chunk #2 (1.5 MB) async di RAM LocalStreamProxy serta jalur direct progresif ANDROID itag=18 (moov atom di depan) dan 8-thread Range download agar pemutaran terasa secepat kilat (~1 detik) dan unduhan makin ngebut.
