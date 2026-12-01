@@ -174,6 +174,8 @@ public class CustomKeyboardView extends View {
         void onDelete();
         void onEnter();
         void onMoveCursor(int delta);
+        default boolean consumeWordSpokenOnSpace() { return false; }
+        default boolean consumeDeleteSpoken() { return false; }
     }
 
     public static class KeyDef {
@@ -2026,7 +2028,9 @@ public class CustomKeyboardView extends View {
                         }
                     }
                     this.listener.onDelete();
-                    announceTypedForScreenReader(keyDef);
+                    if (!this.listener.consumeDeleteSpoken()) {
+                        announceTypedForScreenReader(keyDef);
+                    }
                     return;
                 case KEY_SPACE:
                     if (this.isCaps && !this.isCapsLocked) {
@@ -2038,7 +2042,9 @@ public class CustomKeyboardView extends View {
                         }
                     }
                     this.listener.onCommitText(" ");
-                    announceTypedForScreenReader(keyDef);
+                    if (!this.listener.consumeWordSpokenOnSpace()) {
+                        announceTypedForScreenReader(keyDef);
+                    }
                     if (this.currentMode == 1 || this.currentMode == 2 || this.currentMode == 5) {
                         this.currentMode = 0;
                         reloadLayoutConfig();

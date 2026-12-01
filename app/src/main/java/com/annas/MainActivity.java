@@ -85,11 +85,11 @@ public class MainActivity extends Activity {
     private int activeTab = 0;
     private final ArrayList<Integer> tabHistory = new ArrayList<>();
     private final ArrayList<SubPageEntry> subPageStack = new ArrayList<>();
+    private final int[] tabScrollY = new int[5];
     private android.widget.FrameLayout contentHost;
     private LinearLayout tabBarContainer;
     private TextView headerTitleView;
     private Button headerThemeBtn;
-    private TextView tabPageIndicator;
     private final Button[] tabButtons = new Button[5];
     private boolean mainUiMounted = false;
     private float tabSwipeStartX = 0f;
@@ -765,7 +765,7 @@ public class MainActivity extends Activity {
         contentHost = new android.widget.FrameLayout(this);
         root.addView(contentHost, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // Bottom 5-Tab Bar + Opsi Per Halaman (diangkat aman di atas tombol Kembali HP)
+        // Bottom 5-Tab Bar (diangkat aman di atas tombol Kembali HP)
         View tabDivider = new View(this);
         tabDivider.setBackgroundColor(UiKit.border(prefs));
         tabBarContainer = new LinearLayout(this);
@@ -773,34 +773,11 @@ public class MainActivity extends Activity {
         tabBarContainer.setBackgroundColor(UiKit.surface(prefs));
         tabBarContainer.addView(tabDivider, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiKit.dp(this, 1)));
 
-        LinearLayout pageNavBar = new LinearLayout(this);
-        pageNavBar.setOrientation(LinearLayout.HORIZONTAL);
-        pageNavBar.setGravity(Gravity.CENTER_VERTICAL);
-        pageNavBar.setPadding(UiKit.dp(this, 10), UiKit.dp(this, 6), UiKit.dp(this, 10), UiKit.dp(this, 2));
-
-        tabPageIndicator = new TextView(this);
-        tabPageIndicator.setGravity(Gravity.CENTER);
-        tabPageIndicator.setTextSize(11);
-        tabPageIndicator.setTextColor(UiKit.textMuted(prefs));
-        tabPageIndicator.setSingleLine(true);
-        tabPageIndicator.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        tabPageIndicator.setPadding(UiKit.dp(this, 8), UiKit.dp(this, 4), UiKit.dp(this, 8), UiKit.dp(this, 4));
-        tabPageIndicator.setContentDescription("Ketuk untuk lompat langsung ke halaman tab, atau geser kiri dan kanan");
-        tabPageIndicator.setOnClickListener(v -> {
-            String[] jumpItems = new String[TAB_NAMES.length];
-            for (int i = 0; i < TAB_NAMES.length; i++) {
-                jumpItems[i] = "Halaman " + (i + 1) + ": " + TAB_NAMES[i] + (i == activeTab ? " (Aktif)" : "");
-            }
-            showListDialog("Lompat ke Halaman", jumpItems, (d, which) -> selectTab(which));
-        });
-
-        pageNavBar.addView(tabPageIndicator, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        tabBarContainer.addView(pageNavBar);
-
         LinearLayout tabRow = new LinearLayout(this);
         tabRow.setOrientation(LinearLayout.HORIZONTAL);
-        int tpH = UiKit.dp(this, 8);
-        int tpV = UiKit.dp(this, 6);
+        tabRow.setGravity(Gravity.CENTER_VERTICAL);
+        int tpH = UiKit.dp(this, 10);
+        int tpV = UiKit.dp(this, 8);
         tabRow.setPadding(tpH, tpV, tpH, tpV);
 
         for (int i = 0; i < TAB_NAMES.length; i++) {
@@ -808,20 +785,22 @@ public class MainActivity extends Activity {
             Button tb = new Button(this);
             tb.setText(TAB_NAMES[i]);
             tb.setAllCaps(false);
-            tb.setTextSize(11);
+            tb.setTextSize(11.5f);
             tb.setTypeface(null, Typeface.BOLD);
             tb.setSingleLine(true);
-            tb.setPadding(UiKit.dp(this, 2), UiKit.dp(this, 10), UiKit.dp(this, 2), UiKit.dp(this, 10));
+            tb.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            tb.setMinHeight(UiKit.dp(this, 42));
+            tb.setPadding(UiKit.dp(this, 4), UiKit.dp(this, 10), UiKit.dp(this, 4), UiKit.dp(this, 10));
             tb.setContentDescription("Tab " + (i + 1) + " dari 5: " + TAB_NAMES[i]);
             tb.setOnClickListener(v -> selectTab(tabIdx));
             LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-            if (i > 0) tlp.leftMargin = UiKit.dp(this, 4);
+            if (i > 0) tlp.leftMargin = UiKit.dp(this, 6);
             tabRow.addView(tb, tlp);
             tabButtons[i] = tb;
         }
         tabBarContainer.addView(tabRow);
         // Ruang aman di bawah tab agar tidak mepet tombol Back / gesture bar sistem
-        final int baseBottomPad = UiKit.dp(this, 24);
+        final int baseBottomPad = UiKit.dp(this, 16);
         tabBarContainer.setPadding(0, 0, 0, baseBottomPad);
         if (Build.VERSION.SDK_INT >= 20) {
             tabBarContainer.setOnApplyWindowInsetsListener((v, insets) -> {
@@ -842,8 +821,23 @@ public class MainActivity extends Activity {
         selectTabInternal(tabIdx, true);
     }
 
+    private void saveActiveTabScroll() {
+        if (contentHost != null && contentHost.getChildCount() > 0 && subPageStack.isEmpty()) {
+            View cur = contentHost.getChildAt(0);
+            if (cur instanceof ScrollView && activeTab >= 0 && activeTab < tabScrollY.length) {
+                tabScrollY[activeTab] = cur.getScrollY();
+            }
+        }
+    }
+
+    private void updateMainHeaderTitle() {
+        if (headerTitleView == null) return;
+        headerTitleView.setText((activeTab == 0 ? "Setelan Keyboard" : TAB_NAMES[activeTab]) + " (" + (activeTab + 1) + "/5)");
+    }
+
     private void selectTabInternal(int tabIdx, boolean recordHistory) {
         if (tabIdx < 0 || tabIdx >= TAB_NAMES.length) tabIdx = 0;
+        saveActiveTabScroll();
         if (recordHistory && mainUiMounted && tabIdx != activeTab) {
             tabHistory.add(activeTab);
         }
@@ -851,12 +845,7 @@ public class MainActivity extends Activity {
         subPageStack.clear();
         if (tabBarContainer != null) tabBarContainer.setVisibility(View.VISIBLE);
         if (headerThemeBtn != null) headerThemeBtn.setVisibility(View.VISIBLE);
-        if (headerTitleView != null) {
-            headerTitleView.setText((tabIdx == 0 ? "Setelan Keyboard" : TAB_NAMES[tabIdx]) + " (" + (tabIdx + 1) + "/5)");
-        }
-        if (tabPageIndicator != null) {
-            tabPageIndicator.setText("Halaman " + (tabIdx + 1) + " / 5: " + TAB_NAMES[tabIdx] + " • Geser Kiri/Kanan atau Ketuk Tab");
-        }
+        updateMainHeaderTitle();
         updateTabButtonsVisual();
         renderActiveTab();
         OfficeUtils.announce(headerTitleView, "Halaman " + (tabIdx + 1) + " dari 5: " + TAB_NAMES[tabIdx]);
@@ -914,6 +903,7 @@ public class MainActivity extends Activity {
 
     private void renderActiveTab() {
         if (contentHost == null || !subPageStack.isEmpty()) return;
+        saveActiveTabScroll();
         contentHost.removeAllViews();
         View tabView;
         if (activeTab == 0) tabView = buildTab0Keyboard();
@@ -922,10 +912,17 @@ public class MainActivity extends Activity {
         else if (activeTab == 3) tabView = buildTab3Office();
         else tabView = buildTab4More();
         contentHost.addView(tabView);
+        if (tabView instanceof ScrollView && activeTab >= 0 && activeTab < tabScrollY.length) {
+            final int savedY = tabScrollY[activeTab];
+            if (savedY > 0) {
+                tabView.post(() -> ((ScrollView) tabView).scrollTo(0, savedY));
+            }
+        }
     }
 
     private void pushSubPage(String title, View view) {
         if (contentHost == null) return;
+        saveActiveTabScroll();
         subPageStack.add(new SubPageEntry(title, view));
         if (tabBarContainer != null) tabBarContainer.setVisibility(View.GONE);
         if (headerThemeBtn != null) headerThemeBtn.setVisibility(View.GONE);
@@ -941,11 +938,10 @@ public class MainActivity extends Activity {
         if (subPageStack.isEmpty()) {
             if (tabBarContainer != null) tabBarContainer.setVisibility(View.VISIBLE);
             if (headerThemeBtn != null) headerThemeBtn.setVisibility(View.VISIBLE);
-            if (headerTitleView != null) {
-                headerTitleView.setText(activeTab == 0 ? "Setelan Keyboard" : TAB_NAMES[activeTab] + " — Anas");
-            }
+            updateMainHeaderTitle();
+            updateTabButtonsVisual();
             renderActiveTab();
-            OfficeUtils.announce(headerTitleView, TAB_NAMES[activeTab]);
+            OfficeUtils.announce(headerTitleView, "Halaman " + (activeTab + 1) + " dari 5: " + TAB_NAMES[activeTab]);
         } else {
             SubPageEntry top = subPageStack.get(subPageStack.size() - 1);
             if (headerTitleView != null) headerTitleView.setText(top.title);

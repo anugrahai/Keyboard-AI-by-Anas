@@ -386,7 +386,7 @@ public final class MediaDownloaderEngine {
     }
 
     public static PreviewResult fetchPreviewResult(Context ctx, String mediaUrl, boolean wantVideo, String processId) throws Exception {
-        String cacheKey = "P:" + mediaUrl;
+        String cacheKey = (wantVideo ? "P:" : "A:") + mediaUrl;
         CachedPreview cached = PREVIEW_CACHE.get(cacheKey);
         if (cached != null && System.currentTimeMillis() < cached.expiresAt && !TextUtils.isEmpty(cached.result.url)) {
             return cached.result;
@@ -394,9 +394,18 @@ public final class MediaDownloaderEngine {
 
         if (YouTubeFastBridge.isYouTubeUrlOrSearch(mediaUrl)) {
             try {
-                YouTubeFastBridge.StreamSpec spec = YouTubeFastBridge.fetchFastPreviewSpec(mediaUrl);
-                boolean vidOk = spec.progressiveSingleFile && !TextUtils.isEmpty(spec.videoUrl);
-                String u = vidOk ? spec.videoUrl : spec.audioUrl;
+                YouTubeFastBridge.StreamSpec spec;
+                boolean vidOk;
+                String u;
+                if (!wantVideo) {
+                    spec = YouTubeFastBridge.fetchFastStreamSpec(mediaUrl, false, 480, MODE_AUDIO_M4A, 128);
+                    vidOk = false;
+                    u = spec.audioUrl;
+                } else {
+                    spec = YouTubeFastBridge.fetchFastPreviewSpec(mediaUrl);
+                    vidOk = spec.progressiveSingleFile && !TextUtils.isEmpty(spec.videoUrl);
+                    u = vidOk ? spec.videoUrl : spec.audioUrl;
+                }
                 if (!TextUtils.isEmpty(u)) {
                     PreviewResult pr = new PreviewResult();
                     pr.hasVideo = vidOk;
@@ -418,6 +427,7 @@ public final class MediaDownloaderEngine {
 
     public static PreviewResult fetchPreviewResultViaYtDlp(Context ctx, String mediaUrl, boolean wantVideo, String processId) throws Exception {
         ensureInitialized(ctx);
+        String srcKind = detectSourceKind(mediaUrl);
         YoutubeDLRequest req = new YoutubeDLRequest(mediaUrl);
         req.addOption("--no-playlist");
         req.addOption("--no-warnings");
@@ -425,11 +435,19 @@ public final class MediaDownloaderEngine {
         req.addOption("--no-check-formats");
         req.addOption("--skip-download");
         req.addOption("--geo-bypass");
-        req.addOption("--socket-timeout", 8);
-        req.addOption("--extractor-args", "youtube:player_client=android,ios");
+        req.addOption("--socket-timeout", 10);
+        if ("YouTube".equalsIgnoreCase(srcKind)) {
+            req.addOption("--extractor-args", "youtube:player_client=android,ios");
+        }
         req.addOption("--dump-single-json");
-        // Utamakan video+audio MP4 jika tersedia agar bisa tampil real-time di Player Dialog, atau audio terbaik
-        req.addOption("-f", "best[height<=480][ext=mp4]/best[ext=mp4]/bestaudio[ext=m4a]/bestaudio/best");
+        if (!wantVideo) {
+            req.addOption("-f", "bestaudio[ext=m4a]/bestaudio/best[ext=mp4]/best");
+        } else if ("TikTok".equalsIgnoreCase(srcKind)) {
+            // TikTok sering mengirim HEVC (bytevc1) >480p yang gagal di VideoView; utamakan H.264/AVC MP4
+            req.addOption("-f", "best[vcodec^=avc][ext=mp4]/best[vcodec^=h264][ext=mp4]/best[ext=mp4]/best");
+        } else {
+            req.addOption("-f", "best[vcodec^=avc][height<=480][ext=mp4]/best[height<=480][ext=mp4]/best[ext=mp4]/bestaudio[ext=m4a]/bestaudio/best");
+        }
         YoutubeDLResponse resp = YoutubeDL.getInstance().execute(req, processId, null);
         String out = resp != null ? resp.getOut() : "";
         if (out != null && !out.trim().isEmpty()) {
@@ -438,6 +456,7 @@ public final class MediaDownloaderEngine {
                 JSONObject root = new JSONObject(jsonStr);
                 String streamUrl = root.optString("url", "").trim();
                 JSONObject hdrObj = root.optJSONObject("http_headers");
+                String cookiesField = root.optString("cookies", "").trim();
                 String vcodec = root.optString("vcodec", "");
                 if (streamUrl.isEmpty() && root.has("requested_formats")) {
                     JSONArray rf = root.optJSONArray("requested_formats");
@@ -446,6 +465,7 @@ public final class MediaDownloaderEngine {
                         if (first != null) {
                             streamUrl = first.optString("url", "").trim();
                             if (hdrObj == null) hdrObj = first.optJSONObject("http_headers");
+                            if (cookiesField.isEmpty()) cookiesField = first.optString("cookies", "").trim();
                             vcodec = first.optString("vcodec", vcodec);
                         }
                     }
@@ -453,8 +473,7 @@ public final class MediaDownloaderEngine {
                 if (streamUrl.startsWith("http://") || streamUrl.startsWith("https://")) {
                     PreviewResult pr = new PreviewResult();
                     pr.fromYtDlp = true;
-                    String srcKind = detectSourceKind(mediaUrl);
-                    pr.hasVideo = !"SoundCloud".equalsIgnoreCase(srcKind) && !"none".equalsIgnoreCase(vcodec);
+                    pr.hasVideo = wantVideo && !"SoundCloud".equalsIgnoreCase(srcKind) && !"none".equalsIgnoreCase(vcodec);
                     if (hdrObj != null) {
                         Iterator<String> keys = hdrObj.keys();
                         while (keys.hasNext()) {
@@ -463,6 +482,12 @@ public final class MediaDownloaderEngine {
                             if (!v.isEmpty()) pr.headers.put(k, v);
                         }
                     }
+                    if (!cookiesField.isEmpty() && !pr.headers.containsKey("Cookie")) {
+                        pr.headers.put("Cookie", cookiesField);
+                    }
+                    if ("TikTok".equalsIgnoreCase(srcKind) && !pr.headers.containsKey("Referer")) {
+                        pr.headers.put("Referer", "https://www.tiktok.com/");
+                    }
                     pr.userAgent = pr.headers.containsKey("User-Agent") ? pr.headers.get("User-Agent") : "";
                     pr.url = LocalStreamProxy.getInstance().registerStreamWithPrefetch(streamUrl, pr.headers);
                     return pr;
@@ -470,6 +495,33 @@ public final class MediaDownloaderEngine {
             } catch (Throwable ignored) {}
         }
         throw new IllegalStateException("Gagal mengambil stream pratinjau.");
+    }
+
+    /** Unduhan cepat ke file cache lokal bila streaming langsung TikTok/CDN diblokir oleh VideoView. */
+    public static File downloadFastPreviewFile(Context ctx, String mediaUrl, String processId) throws Exception {
+        ensureInitialized(ctx);
+        File dir = new File(ctx.getCacheDir(), "media_preview_cache");
+        if (!dir.exists()) dir.mkdirs();
+        File outFile = new File(dir, "prev_" + Math.abs(mediaUrl.hashCode()) + ".mp4");
+        if (outFile.exists() && outFile.length() > 16384L) return outFile;
+        File tmpFile = new File(dir, "prev_" + Math.abs(mediaUrl.hashCode()) + ".tmp.mp4");
+        if (tmpFile.exists()) tmpFile.delete();
+
+        YoutubeDLRequest req = new YoutubeDLRequest(mediaUrl);
+        req.addOption("--no-playlist");
+        req.addOption("--no-warnings");
+        req.addOption("--ignore-config");
+        req.addOption("--geo-bypass");
+        req.addOption("--socket-timeout", 12);
+        req.addOption("-f", "best[vcodec^=avc][ext=mp4]/best[ext=mp4]/best");
+        req.addOption("-o", tmpFile.getAbsolutePath());
+        YoutubeDL.getInstance().execute(req, processId, null);
+        if (tmpFile.exists() && tmpFile.length() > 8192L) {
+            if (outFile.exists()) outFile.delete();
+            if (!tmpFile.renameTo(outFile)) return tmpFile;
+            return outFile;
+        }
+        throw new IllegalStateException("File pratinjau gagal disiapkan.");
     }
 
     public static String fetchPreviewStreamUrl(Context ctx, String mediaUrl, boolean wantVideo, String processId) throws Exception {

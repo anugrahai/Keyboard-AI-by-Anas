@@ -1,6 +1,6 @@
 # Smart Tools and Typing AI by Anas (`Keyboard AI by Anas`)
 
-**Versi Terbaru:** v36.5  
+**Versi Terbaru:** v36.6  
 **Developer:** Anugerah Anas  
 **Nama Layanan Keyboard & Aksesibilitas:** `Keyboard AI by Anas`  
 **Nama Aplikasi (Launcher & Suite Alat Cerdas):** `Smart Tools and Typing AI by Anas`
@@ -9,7 +9,8 @@ Aplikasi all-in-one Android yang menggabungkan **Keyboard AI & Braille Aksesibel
 
 ---
 
-## Pembaruan Utama v36.0 – v36.5
+## Pembaruan Utama v36.0 – v36.6
+- **Navigasi Tab Rapi, Perombakan Emoji (Top 10 Non-Duplikat + Geser Kiri/Kanan + Hapus Utuh 1x Ketuk + Spasi Baca Kata TalkBack) & YouTube Layar Mati Otomatis + TikTok Preview (v36.6)**: Menghapus tombol "lompat langsung" di tab utama dan merapikan posisi kembali; menyimpan 10 emoji tersering di Halaman 1 tanpa tumpang tindih ke kategori di bawahnya, ganti halaman via geser kiri/kanan + pengumuman nama halaman, hapus 1 emoji utuh dalam 1x ketuk, pembacaan kata saat Spasi 100% terdengar di TalkBack, serta pemutar YouTube yang otomatis melanjutkan audio via `MediaPlayerService` saat layar dimatikan (Auto-Next / Ulangi 1 Lagu / 1 Lagu Saja) dan perbaikan pemutaran pratinjau TikTok.
 - **AI Vision Multi-Provider Khusus + DeepSeek `deepseek-flash` & Galeri + Android Share Sheet Universal (v36.5)**: Provider & model pembaca gambar kini terpisah dari chat utama (tersedia di paling atas AI Vision: Google Gemini, DeepSeek, OpenAI, Groq, OpenRouter — tanpa Grok), langsung buka Galeri foto terbaru di atas, serta hadir `ShareReceiverActivity` agar Gambar, Video, Audio, PDF, Dokumen Office, Teks/Kode, & Link bisa langsung dikirim lewat menu Bagikan / Buka Dengan Android.
 - **DeepSeek ASR (`deepseek-asr`) di Input Suara Final (v36.4)**: Dukungan transkripsi suara langsung via endpoint resmi `POST https://api.deepseek.com/v1/tools/asr` dengan encoding WAV 16-bit PCM 16 kHz otomatis (mendukung Bahasa Indonesia, Arab, Inggris, Melayu, Mandarin, dll).
 - **Dialog Pemutar Media Real-Time & Pre-Warming ~1 Detik (v36.3)**: Ketuk `Putar Dulu` membuka Dialog Pemutar lengkap (Video Real-Time + Audio, Fullscreen, SeekBar, Putar/Jeda, Sebelumnya/Berikutnya, Unduh Lagu Ini, Kembali), ditopang async chunk #2 `LocalStreamProxy` (1,5 MB) & 8-thread Range download.

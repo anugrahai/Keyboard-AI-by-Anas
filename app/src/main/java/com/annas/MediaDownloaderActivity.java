@@ -62,7 +62,7 @@ import java.util.concurrent.atomic.AtomicLong;
  *   Item yang selesai atau dibatalkan langsung hilang otomatis seketika (tanpa tombol Bersihkan).
  * - Halaman 3: Daftar hasil unduhan siap Putar, Edit, Bagikan, atau Hapus.
  */
-public class MediaDownloaderActivity extends Activity implements MediaDownloadService.QueueListener {
+public class MediaDownloaderActivity extends Activity implements MediaDownloadService.QueueListener, MediaPlayerService.StateListener {
 
     private static final int PAGE_INPUT = 0;
     private static final int PAGE_ACTIVE = 1;
@@ -209,13 +209,21 @@ public class MediaDownloaderActivity extends Activity implements MediaDownloadSe
     protected void onStart() {
         super.onStart();
         MediaDownloadService.addListener(this);
+        MediaPlayerService.addListener(this);
         refreshQueueAndDoneLists();
+        syncBackgroundPlayerBanner();
     }
 
     @Override
     protected void onStop() {
         super.onStop();
         MediaDownloadService.removeListener(this);
+        MediaPlayerService.removeListener(this);
+    }
+
+    @Override
+    public void onPlayerStateChanged() {
+        syncBackgroundPlayerBanner();
     }
 
     @Override
@@ -901,7 +909,10 @@ public class MediaDownloaderActivity extends Activity implements MediaDownloadSe
         previewSeekBar = new SeekBar(this);
         previewSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                if (fromUser && audioPreviewPlayer != null && previewPrepared) {
+                if (!fromUser) return;
+                if (MediaPlayerService.isActive()) {
+                    MediaPlayerService.seekTo(progress);
+                } else if (audioPreviewPlayer != null && previewPrepared) {
                     try { audioPreviewPlayer.seekTo(progress); } catch (Throwable ignored) {}
                 }
             }
@@ -921,10 +932,29 @@ public class MediaDownloaderActivity extends Activity implements MediaDownloadSe
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
         btnRow.setPadding(0, UiKit.dp(this, 4), 0, 0);
 
-        btnPreviewPlayPause = UiKit.makePillButton(this, "Jeda", UiKit.ACCENT_AI, Color.WHITE, v -> toggleAudioPreviewPlayPause());
-        btnPreviewStop = UiKit.makePillButton(this, "Tutup", UiKit.surfaceAlt(prefs), UiKit.textPrimary(prefs), v -> stopAudioPreview());
-        btnPreviewDownload = UiKit.makePillButton(this, "Unduh Ini", UiKit.ACCENT_OFFICE, Color.WHITE, v -> {
-            if (previewItem != null) {
+        btnPreviewPlayPause = UiKit.makePillButton(this, "Jeda", UiKit.ACCENT_AI, Color.WHITE, v -> {
+            if (MediaPlayerService.isActive()) {
+                MediaPlayerService.togglePlayPause(this);
+            } else {
+                toggleAudioPreviewPlayPause();
+            }
+        });
+        btnPreviewStop = UiKit.makePillButton(this, "Tutup", UiKit.surfaceAlt(prefs), UiKit.textPrimary(prefs), v -> {
+            if (MediaPlayerService.isActive()) {
+                MediaPlayerService.stopServicePlayback(this);
+            } else {
+                stopAudioPreview();
+            }
+        });
+        btnPreviewDownload = UiKit.makePillButton(this, "Buka Pemutar", UiKit.ACCENT_OFFICE, Color.WHITE, v -> {
+            if (MediaPlayerService.isActive()) {
+                List<MediaDownloaderEngine.MediaItem> pl = MediaPlayerService.getPlaylistSnapshot();
+                int idx = MediaPlayerService.getCurrentIndex();
+                int pos = MediaPlayerService.getCurrentPositionMs();
+                int mode = MediaPlayerService.getPlayMode();
+                MediaPlayerService.stopForUiHandoff();
+                openUnifiedPlayerDialogWithState(pl, idx, pos, mode);
+            } else if (previewItem != null) {
                 enqueueList(Collections.singletonList(previewItem));
             }
         });
@@ -934,6 +964,26 @@ public class MediaDownloaderActivity extends Activity implements MediaDownloadSe
         btnRow.addView(btnPreviewStop, pGap);
         btnRow.addView(btnPreviewDownload, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         previewBar.addView(btnRow);
+    }
+
+    private void syncBackgroundPlayerBanner() {
+        if (previewBar == null) return;
+        if (MediaPlayerService.isActive()) {
+            MediaDownloaderEngine.MediaItem cur = MediaPlayerService.getCurrentItem();
+            previewBar.setVisibility(View.VISIBLE);
+            String title = cur != null ? cur.title : "Pemutar Musik";
+            previewTitleText.setText("🎧 Latar: " + title + " • " + MediaPlayerService.getPlayModeLabel(MediaPlayerService.getPlayMode()));
+            btnPreviewPlayPause.setEnabled(!MediaPlayerService.isLoading());
+            btnPreviewPlayPause.setText(MediaPlayerService.isLoading() ? "Memuat..." : (MediaPlayerService.isPlaying() ? "Jeda" : "Putar"));
+            if (btnPreviewDownload != null) {
+                btnPreviewDownload.setVisibility(View.VISIBLE);
+                btnPreviewDownload.setText("Buka Pemutar");
+            }
+            mainHandler.removeCallbacks(seekTicker);
+            mainHandler.post(seekTicker);
+        } else if (audioPreviewPlayer == null) {
+            previewBar.setVisibility(View.GONE);
+        }
     }
 
     // =========================================================================
@@ -1098,13 +1148,28 @@ public class MediaDownloaderActivity extends Activity implements MediaDownloadSe
     }
 
     private void openUnifiedPlayerDialog(final List<MediaDownloaderEngine.MediaItem> playlist, int initialIndex) {
+        if (MediaPlayerService.isActive()) {
+            MediaPlayerService.stopForUiHandoff();
+        }
+        int defaultMode = (playlist != null && playlist.size() > 1)
+                ? MediaPlayerService.PLAY_MODE_AUTO_NEXT
+                : MediaPlayerService.PLAY_MODE_AUTO_NEXT;
+        openUnifiedPlayerDialogWithState(playlist, initialIndex, 0, defaultMode);
+    }
+
+    private void openUnifiedPlayerDialogWithState(final List<MediaDownloaderEngine.MediaItem> playlist,
+                                                  int initialIndex, int initialSeekMs, int initialPlayMode) {
         if (playlist == null || playlist.isEmpty()) return;
         final int[] curIdx = {Math.max(0, Math.min(initialIndex, playlist.size() - 1))};
+        final int[] playMode = {initialPlayMode};
+        final int[] pendingSeekMs = {Math.max(0, initialSeekMs)};
         final boolean[] isFullscreen = {false};
         final boolean[] isPaused = {false};
         final boolean[] isAudioOnly = {false};
         final boolean[] prepared = {false};
         final boolean[] seekingInDlg = {false};
+        final boolean[] handedOffToBg = {false};
+        final boolean[] triedLocalFallback = {false};
         final MediaPlayer[] audioOnlyMp = {null};
         final Handler dlgTicker = new Handler(Looper.getMainLooper());
         final long[] localSeq = {0L};
@@ -1135,7 +1200,7 @@ public class MediaDownloaderActivity extends Activity implements MediaDownloadSe
         final FrameLayout videoStage = new FrameLayout(this);
         videoStage.setBackgroundColor(Color.BLACK);
         final LinearLayout.LayoutParams stageNormalLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, UiKit.dp(this, 220));
+                LinearLayout.LayoutParams.MATCH_PARENT, UiKit.dp(this, 210));
         final LinearLayout.LayoutParams stageFullLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
         root.addView(videoStage, stageNormalLp);
@@ -1172,9 +1237,9 @@ public class MediaDownloaderActivity extends Activity implements MediaDownloadSe
         mediaBtns.setOrientation(LinearLayout.HORIZONTAL);
         mediaBtns.setPadding(0, UiKit.dp(this, 4), 0, UiKit.dp(this, 6));
 
-        final Button btnPrev = UiKit.makePillButton(this, "⏮ Sebelumnya", UiKit.surfaceAlt(prefs), UiKit.textPrimary(prefs), null);
+        final Button btnPrev = UiKit.makePillButton(this, "⏮ Seb.", UiKit.surfaceAlt(prefs), UiKit.textPrimary(prefs), null);
         final Button btnPlayPause = UiKit.makePillButton(this, "⏸ Jeda", UiKit.ACCENT_AI, Color.WHITE, null);
-        final Button btnNext = UiKit.makePillButton(this, "Berikutnya ⏭", UiKit.surfaceAlt(prefs), UiKit.textPrimary(prefs), null);
+        final Button btnNext = UiKit.makePillButton(this, "Berik. ⏭", UiKit.surfaceAlt(prefs), UiKit.textPrimary(prefs), null);
         final Button btnFull = UiKit.makePillButton(this, "⛶ Penuh", UiKit.ACCENT_OFFICE, Color.WHITE, null);
 
         btnPrev.setContentDescription("Lagu atau video sebelumnya");
@@ -1189,6 +1254,22 @@ public class MediaDownloaderActivity extends Activity implements MediaDownloadSe
         mediaBtns.addView(btnNext, mpGap);
         mediaBtns.addView(btnFull, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         root.addView(mediaBtns);
+
+        // Baris Mode Putar & Latar: [Mode Auto-Next/1 Lagu] | [🎧 Mode Latar / Layar Mati]
+        LinearLayout modeRow = new LinearLayout(this);
+        modeRow.setOrientation(LinearLayout.HORIZONTAL);
+        modeRow.setPadding(0, 0, 0, UiKit.dp(this, 6));
+        final Button btnPlayMode = UiKit.makePillButton(this, MediaPlayerService.getPlayModeLabel(playMode[0]),
+                UiKit.surfaceAlt(prefs), UiKit.textPrimary(prefs), null);
+        final Button btnBgAudio = UiKit.makePillButton(this, "🎧 Putar Audio Latar",
+                UiKit.ACCENT_AI_ALT, Color.WHITE, null);
+        btnPlayMode.setContentDescription("Ganti mode putar antara Auto-Next, Ulangi 1 Lagu, atau 1 Lagu Saja");
+        btnBgAudio.setContentDescription("Pindahkan ke pemutar audio latar belakang agar tetap jalan saat layar mati");
+        LinearLayout.LayoutParams mGap = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        mGap.setMargins(0, 0, UiKit.dp(this, 6), 0);
+        modeRow.addView(btnPlayMode, mGap);
+        modeRow.addView(btnBgAudio, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(modeRow);
 
         // Baris Aksi Bawah: Unduh Lagu Ini | Kembali
         LinearLayout actionBtns = new LinearLayout(this);
@@ -1223,7 +1304,7 @@ public class MediaDownloaderActivity extends Activity implements MediaDownloadSe
 
         final Runnable ticker = new Runnable() {
             @Override public void run() {
-                if (dlg.isShowing() && prepared[0] && !seekingInDlg[0]) {
+                if (dlg.isShowing() && prepared[0] && !seekingInDlg[0] && !handedOffToBg[0]) {
                     try {
                         int pos = isAudioOnly[0]
                                 ? (audioOnlyMp[0] != null ? audioOnlyMp[0].getCurrentPosition() : 0)
@@ -1246,6 +1327,7 @@ public class MediaDownloaderActivity extends Activity implements MediaDownloadSe
             final int idx = curIdx[0];
             final MediaDownloaderEngine.MediaItem cur = playlist.get(idx);
             stopCurrentPlayback.run();
+            triedLocalFallback[0] = false;
             final long mySeq = ++localSeq[0];
             activePreviewSeq.set(mySeq);
 
@@ -1267,7 +1349,6 @@ public class MediaDownloaderActivity extends Activity implements MediaDownloadSe
             tvStageOverlay.setText("Menyiapkan stream cepat...\n" + cur.title);
             OfficeUtils.announce(tvTitle, "Memuat " + cur.title);
 
-            // Prewarm track berikutnya agar saat tekan Berikutnya langsung 0.1 detik bunyi!
             if (idx + 1 < playlist.size()) {
                 MediaDownloaderEngine.prewarmPreviewsAsync(this,
                         Collections.singletonList(playlist.get(idx + 1)), 1);
@@ -1278,7 +1359,7 @@ public class MediaDownloaderActivity extends Activity implements MediaDownloadSe
                     MediaDownloaderEngine.PreviewResult pr = MediaDownloaderEngine.fetchPreviewResult(
                             this, cur.webpageUrl, true, "dlgprev_" + mySeq);
                     mainHandler.post(() -> {
-                        if (!dlg.isShowing() || localSeq[0] != mySeq || isFinishing()) return;
+                        if (!dlg.isShowing() || localSeq[0] != mySeq || isFinishing() || handedOffToBg[0]) return;
                         isAudioOnly[0] = !pr.hasVideo;
                         if (pr.hasVideo) {
                             vv.setVisibility(View.VISIBLE);
@@ -1291,7 +1372,7 @@ public class MediaDownloaderActivity extends Activity implements MediaDownloadSe
                                 vv.setVideoURI(Uri.parse(pr.url), h);
                             }
                             vv.setOnPreparedListener(mp -> {
-                                if (!dlg.isShowing() || localSeq[0] != mySeq) return;
+                                if (!dlg.isShowing() || localSeq[0] != mySeq || handedOffToBg[0]) return;
                                 prepared[0] = true;
                                 isPaused[0] = false;
                                 tvStageOverlay.setVisibility(View.GONE);
@@ -1299,18 +1380,54 @@ public class MediaDownloaderActivity extends Activity implements MediaDownloadSe
                                 btnPlayPause.setText("⏸ Jeda");
                                 int dur = Math.max(1, mp.getDuration());
                                 sbDlg.setMax(dur);
+                                if (pendingSeekMs[0] > 0 && pendingSeekMs[0] < dur) {
+                                    vv.seekTo(pendingSeekMs[0]);
+                                    pendingSeekMs[0] = 0;
+                                }
                                 vv.start();
                             });
                             vv.setOnCompletionListener(mp -> {
-                                isPaused[0] = true;
-                                btnPlayPause.setText("▶ Putar");
-                                if (curIdx[0] < playlist.size() - 1) {
+                                if (handedOffToBg[0]) return;
+                                if (playMode[0] == MediaPlayerService.PLAY_MODE_REPEAT_ONE) {
+                                    try {
+                                        vv.seekTo(0);
+                                        vv.start();
+                                        isPaused[0] = false;
+                                        btnPlayPause.setText("⏸ Jeda");
+                                    } catch (Throwable ignored) { loadTrackRef[0].run(); }
+                                } else if (playMode[0] == MediaPlayerService.PLAY_MODE_AUTO_NEXT && curIdx[0] < playlist.size() - 1) {
                                     curIdx[0]++;
                                     loadTrackRef[0].run();
+                                } else {
+                                    isPaused[0] = true;
+                                    btnPlayPause.setText("▶ Putar");
                                 }
                             });
                             vv.setOnErrorListener((mp, what, extra) -> {
-                                if (localSeq[0] != mySeq) return true;
+                                if (localSeq[0] != mySeq || handedOffToBg[0]) return true;
+                                if (!triedLocalFallback[0] && !YouTubeFastBridge.isYouTubeUrlOrSearch(cur.webpageUrl)) {
+                                    triedLocalFallback[0] = true;
+                                    tvStageOverlay.setVisibility(View.VISIBLE);
+                                    tvStageOverlay.setText("Menyiapkan pemutaran cadangan " + cur.sourceKind + "...");
+                                    scanExecutor.submit(() -> {
+                                        try {
+                                            File cachedVid = MediaDownloaderEngine.downloadFastPreviewFile(
+                                                    MediaDownloaderActivity.this, cur.webpageUrl, "dlgfb_" + mySeq);
+                                            mainHandler.post(() -> {
+                                                if (!dlg.isShowing() || localSeq[0] != mySeq || handedOffToBg[0]) return;
+                                                vv.setVideoPath(cachedVid.getAbsolutePath());
+                                            });
+                                        } catch (Throwable fbErr) {
+                                            mainHandler.post(() -> {
+                                                if (!dlg.isShowing() || localSeq[0] != mySeq) return;
+                                                tvStageOverlay.setText("Gagal memutar video (" + what + "/" + extra + ").\nKetuk Unduh Lagu Ini atau Berikutnya.");
+                                                btnPlayPause.setEnabled(false);
+                                                btnPlayPause.setText("▶ Putar");
+                                            });
+                                        }
+                                    });
+                                    return true;
+                                }
                                 tvStageOverlay.setVisibility(View.VISIBLE);
                                 tvStageOverlay.setText("Gagal memutar video (" + what + "/" + extra + ").\nKetuk Unduh Lagu Ini atau Berikutnya.");
                                 btnPlayPause.setEnabled(false);
@@ -1329,20 +1446,34 @@ public class MediaDownloaderActivity extends Activity implements MediaDownloadSe
                                         .setUsage(AudioAttributes.USAGE_MEDIA).build());
                                 mp.setDataSource(MediaDownloaderActivity.this, Uri.parse(pr.url));
                                 mp.setOnPreparedListener(m -> {
-                                    if (!dlg.isShowing() || localSeq[0] != mySeq) return;
+                                    if (!dlg.isShowing() || localSeq[0] != mySeq || handedOffToBg[0]) return;
                                     prepared[0] = true;
                                     isPaused[0] = false;
                                     btnPlayPause.setEnabled(true);
                                     btnPlayPause.setText("⏸ Jeda");
-                                    sbDlg.setMax(Math.max(1, m.getDuration()));
+                                    int dur = Math.max(1, m.getDuration());
+                                    sbDlg.setMax(dur);
+                                    if (pendingSeekMs[0] > 0 && pendingSeekMs[0] < dur) {
+                                        m.seekTo(pendingSeekMs[0]);
+                                        pendingSeekMs[0] = 0;
+                                    }
                                     m.start();
                                 });
                                 mp.setOnCompletionListener(m -> {
-                                    isPaused[0] = true;
-                                    btnPlayPause.setText("▶ Putar");
-                                    if (curIdx[0] < playlist.size() - 1) {
+                                    if (handedOffToBg[0]) return;
+                                    if (playMode[0] == MediaPlayerService.PLAY_MODE_REPEAT_ONE) {
+                                        try {
+                                            m.seekTo(0);
+                                            m.start();
+                                            isPaused[0] = false;
+                                            btnPlayPause.setText("⏸ Jeda");
+                                        } catch (Throwable ignored) { loadTrackRef[0].run(); }
+                                    } else if (playMode[0] == MediaPlayerService.PLAY_MODE_AUTO_NEXT && curIdx[0] < playlist.size() - 1) {
                                         curIdx[0]++;
                                         loadTrackRef[0].run();
+                                    } else {
+                                        isPaused[0] = true;
+                                        btnPlayPause.setText("▶ Putar");
                                     }
                                 });
                                 mp.setOnErrorListener((m, w, e) -> {
@@ -1368,6 +1499,58 @@ public class MediaDownloaderActivity extends Activity implements MediaDownloadSe
             });
         };
 
+        // Receiver otomatis saat layar dimatikan / dihidupkan:
+        // Layar hidup = Video tetap tampil. Layar mati = Video stop, MP3/Audio lanjut di MediaPlayerService!
+        final android.content.BroadcastReceiver screenStateReceiver = new android.content.BroadcastReceiver() {
+            @Override
+            public void onReceive(android.content.Context context, Intent intent) {
+                if (intent == null || !dlg.isShowing()) return;
+                String act = intent.getAction();
+                if (Intent.ACTION_SCREEN_OFF.equals(act)) {
+                    if (!handedOffToBg[0] && prepared[0] && !isPaused[0]) {
+                        int pos = 0;
+                        try {
+                            pos = isAudioOnly[0]
+                                    ? (audioOnlyMp[0] != null ? audioOnlyMp[0].getCurrentPosition() : 0)
+                                    : vv.getCurrentPosition();
+                        } catch (Throwable ignored) {}
+                        handedOffToBg[0] = true;
+                        localSeq[0]++;
+                        stopCurrentPlayback.run();
+                        MediaPlayerService.startAudioPlayback(
+                                MediaDownloaderActivity.this, playlist, curIdx[0], pos, playMode[0]);
+                    }
+                } else if (Intent.ACTION_SCREEN_ON.equals(act)) {
+                    if (handedOffToBg[0]) {
+                        handedOffToBg[0] = false;
+                        if (MediaPlayerService.isActive()) {
+                            curIdx[0] = Math.max(0, Math.min(MediaPlayerService.getCurrentIndex(), playlist.size() - 1));
+                            playMode[0] = MediaPlayerService.getPlayMode();
+                            pendingSeekMs[0] = MediaPlayerService.getCurrentPositionMs();
+                            boolean wasPlaying = MediaPlayerService.isPlaying() || MediaPlayerService.isLoading();
+                            MediaPlayerService.stopForUiHandoff();
+                            btnPlayMode.setText(MediaPlayerService.getPlayModeLabel(playMode[0]));
+                            if (wasPlaying) {
+                                loadTrackRef[0].run();
+                            }
+                        } else {
+                            loadTrackRef[0].run();
+                        }
+                    }
+                }
+            }
+        };
+        try {
+            android.content.IntentFilter flt = new android.content.IntentFilter();
+            flt.addAction(Intent.ACTION_SCREEN_OFF);
+            flt.addAction(Intent.ACTION_SCREEN_ON);
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(screenStateReceiver, flt, android.content.Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                registerReceiver(screenStateReceiver, flt);
+            }
+        } catch (Throwable ignored) {}
+
         sbDlg.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
                 if (fromUser && prepared[0]) {
@@ -1384,12 +1567,14 @@ public class MediaDownloaderActivity extends Activity implements MediaDownloadSe
         btnPrev.setOnClickListener(v -> {
             if (curIdx[0] > 0) {
                 curIdx[0]--;
+                pendingSeekMs[0] = 0;
                 loadTrackRef[0].run();
             }
         });
         btnNext.setOnClickListener(v -> {
             if (curIdx[0] < playlist.size() - 1) {
                 curIdx[0]++;
+                pendingSeekMs[0] = 0;
                 loadTrackRef[0].run();
             }
         });
@@ -1419,6 +1604,30 @@ public class MediaDownloaderActivity extends Activity implements MediaDownloadSe
                 }
             } catch (Throwable ignored) {}
         });
+        btnPlayMode.setOnClickListener(v -> {
+            playMode[0] = (playMode[0] + 1) % 3;
+            String lbl = MediaPlayerService.getPlayModeLabel(playMode[0]);
+            btnPlayMode.setText(lbl);
+            OfficeUtils.announce(btnPlayMode, "Mode putar: " + lbl);
+        });
+        btnBgAudio.setOnClickListener(v -> {
+            int pos = 0;
+            if (prepared[0]) {
+                try {
+                    pos = isAudioOnly[0]
+                            ? (audioOnlyMp[0] != null ? audioOnlyMp[0].getCurrentPosition() : 0)
+                            : vv.getCurrentPosition();
+                } catch (Throwable ignored) {}
+            }
+            handedOffToBg[0] = true;
+            localSeq[0]++;
+            stopCurrentPlayback.run();
+            MediaPlayerService.startAudioPlayback(
+                    MediaDownloaderActivity.this, playlist, curIdx[0], pos, playMode[0]);
+            dlg.dismiss();
+            syncBackgroundPlayerBanner();
+            Toast.makeText(this, "Audio dilanjutkan di latar belakang (aman saat layar mati).", Toast.LENGTH_SHORT).show();
+        });
         btnFull.setOnClickListener(v -> {
             isFullscreen[0] = !isFullscreen[0];
             if (isFullscreen[0]) {
@@ -1443,12 +1652,18 @@ public class MediaDownloaderActivity extends Activity implements MediaDownloadSe
             enqueueList(Collections.singletonList(cur));
             Toast.makeText(this, "Mengunduh: " + cur.title, Toast.LENGTH_SHORT).show();
         });
-        btnClose.setOnClickListener(v -> dlg.dismiss());
+        btnClose.setOnClickListener(v -> {
+            handedOffToBg[0] = false;
+            dlg.dismiss();
+        });
 
         dlg.setOnDismissListener(d -> {
             localSeq[0]++;
             dlgTicker.removeCallbacks(ticker);
-            stopCurrentPlayback.run();
+            try { unregisterReceiver(screenStateReceiver); } catch (Throwable ignored) {}
+            if (!handedOffToBg[0]) {
+                stopCurrentPlayback.run();
+            }
         });
 
         dlg.show();
@@ -1604,6 +1819,17 @@ public class MediaDownloaderActivity extends Activity implements MediaDownloadSe
     }
 
     private void updatePreviewSeekProgress() {
+        if (MediaPlayerService.isActive() && !userSeeking) {
+            try {
+                int pos = MediaPlayerService.getCurrentPositionMs();
+                int dur = MediaPlayerService.getDurationMs();
+                if (dur > 0) previewSeekBar.setMax(dur);
+                previewSeekBar.setProgress(Math.max(0, pos));
+                previewTimeText.setText(MediaDownloaderEngine.formatDuration(pos / 1000)
+                        + " / " + MediaDownloaderEngine.formatDuration(Math.max(0, dur) / 1000));
+            } catch (Throwable ignored) {}
+            return;
+        }
         if (audioPreviewPlayer != null && previewPrepared && !userSeeking) {
             try {
                 int pos = audioPreviewPlayer.getCurrentPosition();

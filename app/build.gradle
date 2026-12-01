@@ -11,8 +11,8 @@ android {
         applicationId "com.annas"
         minSdk 24
         targetSdk 35
-        versionCode 3650
-        versionName "36.5"
+        versionCode 3660
+        versionName "36.6"
         ndk {
             abiFilters 'arm64-v8a', 'armeabi-v7a'
         }

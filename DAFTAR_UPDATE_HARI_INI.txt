@@ -1,7 +1,23 @@
-SMART TOOLS AND TYPING AI BY ANAS — DAFTAR UPDATE v36.5
+SMART TOOLS AND TYPING AI BY ANAS — DAFTAR UPDATE v36.6
 (Layanan Keyboard & Aksesibilitas: Keyboard AI by Anas)
 
-Pembaruan & Perbaikan v36.5:
+Pembaruan & Perbaikan v36.6:
+1. NAVIGASI TAB HALAMAN UTAMA LEBIH BERSIH & RAPI:
+   - Menghapus bar/tombol "Ketuk untuk lompat langsung" yang mengganggu di atas baris tab bawah.
+   - Merapikan tata letak 5 tab utama serta konsistensi judul & posisi gulir saat kembali dari sub-halaman agar tidak bertumpuk.
+
+2. PEROMBAKAN LOGIKA EMOJI, HAPUS EMOJI 1x KETUK & BACA KATA SPASI TALKBACK:
+   - Menghapus tombol "Sebelumnya / Berikutnya" pada panel emoji & stiker; ganti halaman cukup geser kiri/kanan (1 atau 2 jari), gulir atas/bawah untuk daftar panjang, serta tombol "Tampilkan Keyboard" di bawah.
+   - Menyimpan 10 emoji paling sering dipakai di Halaman 1 ("Sering Dipakai") tanpa duplikasi/tumpang tindih di halaman kategori di bawahnya, serta mengumumkan nama kategori setiap kali halaman digeser.
+   - Memperbaiki logika hapus emoji (QWERTY, Braille, dan panel emoji) berbasis cluster UTF-16/ZWJ sehingga 1 emoji terhapus utuh dalam 1 ketuk tanpa menyisakan teks rusak di screen reader.
+   - Memperbaiki pembacaan per kata saat menekan Spasi agar 100% terbaca penuh oleh TalkBack / Screen Reader tanpa terpotong pengumuman "Spasi".
+
+3. PEMUTAR YOUTUBE LAYAR MATI OTOMATIS + AUTO-NEXT / 1 LAGU & PRATINJAU TIKTOK:
+   - Saat layar hidup, video YouTube tetap diputar normal; saat layar dimatikan atau dipindah ke latar (`MediaPlayerService`), pemutaran langsung beralih ke audio M4A/MP3 saja lengkap dengan kontrol notifikasi & lockscreen.
+   - Menambahkan pilihan mode putar: Auto-Next (memutar seluruh hasil cari/playlist 10 hingga puluhan lagu secara real-time), Ulangi 1 Lagu, dan 1 Lagu Saja.
+   - Memperbaiki streaming & fallback pratinjau TikTok (prioritas H.264/AVC + penerusan Cookie & Referer + cache cepat lokal) agar video TikTok langsung bisa diputar.
+
+4. PEMBARUAN RILIS v36.5 (TERMASUK DI DALAMNYA):
 1. AI VISION MULTI-PROVIDER KHUSUS GAMBAR (SUPPORT DEEPSEEK `deepseek-flash` + PILIH GALERI):
    - Menambahkan dukungan penuh DeepSeek Vision (`deepseek-flash`) pada fitur AI Vision (`image_url` base64 ke endpoint resmi DeepSeek) sehingga bisa langsung membaca foto, screenshot error, struk -> CSV, maupun dokumen dengan API Key DeepSeek.
    - Provider & Model Gambar kini terpisah dari Provider Chat Utama dan dapat diubah langsung di bagian paling atas dialog AI Vision (Google Gemini, DeepSeek, OpenAI, Groq, OpenRouter — tanpa Grok).

@@ -380,23 +380,48 @@ public final class LocalStreamProxy {
     private static HttpURLConnection openFollowingRedirects(String rawUrl, Map<String, String> headers,
                                                           String rangeHeader) throws Exception {
         String cur = rawUrl;
-        for (int hops = 0; hops < 5; hops++) {
+        StringBuilder extraCookies = new StringBuilder();
+        for (int hops = 0; hops < 6; hops++) {
             HttpURLConnection conn = (HttpURLConnection) new URL(cur).openConnection();
             conn.setInstanceFollowRedirects(false);
-            conn.setConnectTimeout(7000);
-            conn.setReadTimeout(12000);
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(15000);
+            String baseCookie = "";
             if (headers != null) {
                 for (Map.Entry<String, String> e : headers.entrySet()) {
                     if (!TextUtils.isEmpty(e.getKey()) && e.getValue() != null) {
-                        conn.setRequestProperty(e.getKey(), e.getValue());
+                        if ("cookie".equalsIgnoreCase(e.getKey())) {
+                            baseCookie = e.getValue();
+                        } else {
+                            conn.setRequestProperty(e.getKey(), e.getValue());
+                        }
                     }
                 }
+            }
+            if (!baseCookie.isEmpty() || extraCookies.length() > 0) {
+                String merged = baseCookie;
+                if (extraCookies.length() > 0) {
+                    merged = merged.isEmpty() ? extraCookies.toString() : (merged + "; " + extraCookies);
+                }
+                conn.setRequestProperty("Cookie", merged);
             }
             if (!TextUtils.isEmpty(rangeHeader)) {
                 conn.setRequestProperty("Range", rangeHeader);
             }
             int code = conn.getResponseCode();
             if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                java.util.List<String> setCookies = conn.getHeaderFields().get("Set-Cookie");
+                if (setCookies != null) {
+                    for (String sc : setCookies) {
+                        if (sc == null) continue;
+                        int semi = sc.indexOf(';');
+                        String kv = (semi > 0 ? sc.substring(0, semi) : sc).trim();
+                        if (!kv.isEmpty()) {
+                            if (extraCookies.length() > 0) extraCookies.append("; ");
+                            extraCookies.append(kv);
+                        }
+                    }
+                }
                 String loc = conn.getHeaderField("Location");
                 conn.disconnect();
                 if (TextUtils.isEmpty(loc)) return conn;

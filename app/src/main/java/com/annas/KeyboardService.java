@@ -82,6 +82,8 @@ import java.util.ArrayList;
 public class KeyboardService extends InputMethodService implements CustomKeyboardView.OnKeyboardActionListener {
     private CustomKeyboardView customKeyboardView;
     private long lastSpaceTime = 0;
+    private boolean wordSpokenOnLastSpace = false;
+    private boolean deleteSpokenOnLastDelete = false;
 
 
     private SpeechRecognizer speechRecognizer;
@@ -525,7 +527,8 @@ public class KeyboardService extends InputMethodService implements CustomKeyboar
         if (isGeminiContext()) {
             try {
                 if (geminiTypeBuffer.length() > 0) {
-                    geminiTypeBuffer.deleteCharAt(geminiTypeBuffer.length() - 1);
+                    int delLen = getLastDeleteClusterLength(geminiTypeBuffer);
+                    geminiTypeBuffer.delete(Math.max(0, geminiTypeBuffer.length() - delLen), geminiTypeBuffer.length());
                 }
                 geminiRewriteFullBuffer();
             } catch (Throwable ignored) {
@@ -538,9 +541,75 @@ public class KeyboardService extends InputMethodService implements CustomKeyboar
             return;
         }
         try {
-            InputConnection ic = getCurrentInputConnection();
-            if (ic != null) ic.deleteSurroundingText(1, 0);
+            deleteLastUnitBeforeCursor(getCurrentInputConnection(), true);
         } catch (Throwable ignored) {}
+    }
+
+    /** Hitung panjang 1 unit hapus terakhir: 1 char untuk huruf/harakat biasa, atau 1 cluster utuh untuk emoji/surrogate/ZWJ. */
+    private static int getLastDeleteClusterLength(CharSequence text) {
+        if (text == null || text.length() == 0) return 0;
+        String s = text.toString();
+        int len = s.length();
+        int lastCp = Character.codePointBefore(s, len);
+        int lastCpChars = Character.charCount(lastCp);
+        boolean isClusterChar = lastCpChars > 1
+                || lastCp == 0xFE0F || lastCp == 0xFE0E
+                || lastCp == 0x200D || lastCp == 0x20E3
+                || (lastCp >= 0x2600 && lastCp <= 0x27BF)
+                || (lastCp >= 0x2300 && lastCp <= 0x23FF)
+                || (lastCp >= 0x2B00 && lastCp <= 0x2BFF)
+                || (lastCp >= 0x1F000);
+        if (!isClusterChar) {
+            // Cek juga kalau sebelumnya ada variation selector atau ZWJ yang nempel di simbol
+            return 1;
+        }
+        java.text.BreakIterator it = java.text.BreakIterator.getCharacterInstance();
+        it.setText(s);
+        int start = it.preceding(len);
+        if (start == java.text.BreakIterator.DONE || start < 0) {
+            start = Math.max(0, len - lastCpChars);
+        }
+        // Pastikan urutan ZWJ (\u200D) & Variation Selector (\uFE0F/\uFE0E) & Keycap (\u20E3) ikut terhapus utuh
+        while (start > 0) {
+            char prev = s.charAt(start - 1);
+            char cur = s.charAt(start);
+            if (prev == '\u200D' || cur == '\u200D' || cur == '\uFE0F' || cur == '\uFE0E' || cur == '\u20E3') {
+                int pStart = it.preceding(start);
+                if (pStart == java.text.BreakIterator.DONE || pStart < 0 || pStart == start) {
+                    start = Math.max(0, start - Character.charCount(Character.codePointBefore(s, start)));
+                } else {
+                    start = pStart;
+                }
+            } else {
+                break;
+            }
+        }
+        return Math.max(1, len - start);
+    }
+
+    /** Hapus 1 unit karakter atau 1 emoji utuh sebelum kursor dan kembalikan teks yang dihapus. */
+    private String deleteLastUnitBeforeCursor(InputConnection ic, boolean allowKeyEventFallback) {
+        if (ic == null) return "";
+        String deletedStr = "";
+        int delLen = 1;
+        try {
+            CharSequence before = ic.getTextBeforeCursor(32, 0);
+            if (before != null && before.length() > 0) {
+                delLen = getLastDeleteClusterLength(before);
+                deletedStr = before.subSequence(Math.max(0, before.length() - delLen), before.length()).toString();
+            }
+        } catch (Throwable ignored) {}
+        boolean ok = false;
+        try {
+            ok = ic.deleteSurroundingText(delLen, 0);
+        } catch (Throwable ignored) {}
+        if (!ok && allowKeyEventFallback) {
+            try {
+                ic.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL));
+                ic.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL));
+            } catch (Throwable ignored) {}
+        }
+        return deletedStr;
     }
 
     private boolean isWhatsAppPackage(String pkg) {
@@ -803,13 +872,21 @@ public class KeyboardService extends InputMethodService implements CustomKeyboar
     }
 
     private void announceForAccessibility(String text) {
-        if (accessibilityManager != null && accessibilityManager.isEnabled()) {
-            AccessibilityEvent event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_ANNOUNCEMENT);
-            event.getText().add(text);
-            accessibilityManager.sendAccessibilityEvent(event);
-
+        if (text == null || text.isEmpty()) return;
+        if (customKeyboardView != null) {
+            customKeyboardView.announceDirect(text);
+            return;
         }
-
+        if (accessibilityManager != null && accessibilityManager.isEnabled()) {
+            try {
+                AccessibilityEvent event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_ANNOUNCEMENT);
+                event.setPackageName(getPackageName());
+                event.setClassName(getClass().getName());
+                event.getText().add(text);
+                event.setContentDescription(text);
+                accessibilityManager.sendAccessibilityEvent(event);
+            } catch (Throwable ignored) {}
+        }
     }
 
 
@@ -2106,9 +2183,11 @@ public class KeyboardService extends InputMethodService implements CustomKeyboar
         if (ic == null) return;
         String spoken = "Hapus";
         try {
-            CharSequence charBefore = ic.getTextBeforeCursor(1, 0);
-            if (charBefore != null && charBefore.length() > 0) {
-                spoken = getReadableCharName(charBefore.toString()) + " dihapus";
+            CharSequence before = ic.getTextBeforeCursor(32, 0);
+            if (before != null && before.length() > 0) {
+                int len = getLastDeleteClusterLength(before);
+                String unit = before.subSequence(Math.max(0, before.length() - len), before.length()).toString();
+                spoken = getReadableCharName(unit) + " dihapus";
             }
         } catch (Throwable ignored) {}
         deleteBrailleCharSafe();
@@ -2852,8 +2931,7 @@ public class KeyboardService extends InputMethodService implements CustomKeyboar
         btn.setContentDescription("Hapus teks");
         btn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                InputConnection ic = getCurrentInputConnection();
-                if (ic != null) ic.deleteSurroundingText(1, 0);
+                deleteLastUnitBeforeCursor(getCurrentInputConnection(), true);
                 checkAutoCapitalization();
             }
         });
@@ -4879,45 +4957,128 @@ public class KeyboardService extends InputMethodService implements CustomKeyboar
 
     private void showEmojiPicker() { showPicker(true); }
 
-    /** Satu panel pemilih untuk stiker dan emoji: grid 5 kolom, 40 per halaman, tombol Sebelumnya/Berikutnya. */
+    private void recordEmojiUsage(String emoji) {
+        if (prefs == null || emoji == null || emoji.isEmpty()) return;
+        try {
+            JSONObject stats = new JSONObject(prefs.getString("emoji_usage_stats_json", "{}"));
+            JSONObject entry = stats.optJSONObject(emoji);
+            if (entry == null) entry = new JSONObject();
+            entry.put("c", entry.optInt("c", 0) + 1);
+            entry.put("t", System.currentTimeMillis());
+            stats.put(emoji, entry);
+            prefs.edit().putString("emoji_usage_stats_json", stats.toString()).apply();
+        } catch (Throwable ignored) {}
+    }
+
+    private java.util.List<String> getTopUsedEmojis(int maxCount) {
+        java.util.ArrayList<String> out = new java.util.ArrayList<>();
+        if (prefs == null || maxCount <= 0) return out;
+        try {
+            final JSONObject stats = new JSONObject(prefs.getString("emoji_usage_stats_json", "{}"));
+            java.util.ArrayList<String> keys = new java.util.ArrayList<>();
+            java.util.Iterator<String> it = stats.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                if (k != null && !k.isEmpty()) keys.add(k);
+            }
+            java.util.Collections.sort(keys, (a, b) -> {
+                JSONObject oa = stats.optJSONObject(a);
+                JSONObject ob = stats.optJSONObject(b);
+                int ca = oa != null ? oa.optInt("c", 0) : 0;
+                int cb = ob != null ? ob.optInt("c", 0) : 0;
+                if (cb != ca) return Integer.compare(cb, ca);
+                long ta = oa != null ? oa.optLong("t", 0L) : 0L;
+                long tb = ob != null ? ob.optLong("t", 0L) : 0L;
+                return Long.compare(tb, ta);
+            });
+            for (int i = 0; i < keys.size() && out.size() < maxCount; i++) {
+                out.add(keys.get(i));
+            }
+        } catch (Throwable ignored) {}
+        return out;
+    }
+
+    private static final class PickerPage {
+        final String title;
+        final java.util.ArrayList<JSONObject> items = new java.util.ArrayList<>();
+        PickerPage(String title) { this.title = title; }
+    }
+
+    /** Panel pemilih emoji & stiker: scroll vertikal, geser kiri/kanan ganti halaman tanpa tombol prev/next, 10 tersering di halaman 1 tanpa duplikat. */
     private void showPicker(final boolean emojiMode) {
         try {
-            final int pageSize = 40;
-            final java.util.ArrayList<JSONObject> catalog = new java.util.ArrayList<>();
-            final java.util.HashSet<String> seen = new java.util.HashSet<>();
+            final java.util.ArrayList<PickerPage> pages = new java.util.ArrayList<>();
+            final java.util.HashSet<String> globalSeen = new java.util.HashSet<>();
+
             if (emojiMode) {
-                for (String em : KeyboardData.EMOJI_LIST) {
-                    if (em == null || em.isEmpty()) continue;
-                    if (seen.add("text::" + em)) {
-                        JSONObject o = new JSONObject();
-                        o.put("type", "text"); o.put("label", em); o.put("value", em);
-                        catalog.add(o);
+                java.util.List<String> top10 = getTopUsedEmojis(10);
+                if (!top10.isEmpty()) {
+                    PickerPage topPage = new PickerPage("Sering Dipakai");
+                    for (String em : top10) {
+                        if (em == null || em.isEmpty()) continue;
+                        if (globalSeen.add("text::" + em)) {
+                            JSONObject o = new JSONObject();
+                            o.put("type", "text"); o.put("label", em); o.put("value", em);
+                            topPage.items.add(o);
+                        }
                     }
+                    if (!topPage.items.isEmpty()) pages.add(topPage);
                 }
-            }
-            JSONArray recent = emojiMode ? new JSONArray() : loadRecentStickers();
-            JSONArray saved = emojiMode ? new JSONArray() : loadStickerItems();
-            // Recent and saved items first, deduplicated; do not build views for the whole collection.
-            for (int pass = 0; pass < 2; pass++) {
-                JSONArray source = pass == 0 ? recent : saved;
-                for (int j = pass == 0 ? 0 : source.length() - 1;
-                     pass == 0 ? j < source.length() : j >= 0;
-                     j += pass == 0 ? 1 : -1) {
-                    JSONObject o = source.optJSONObject(j);
-                    if (o == null) continue;
-                    String value = o.optString("value", "");
-                    if (value.isEmpty()) continue;
-                    String key = o.optString("type", "text") + "::" + value;
-                    if (seen.add(key)) catalog.add(o);
+                for (int p = 0; p < KeyboardData.ALL_EMOJI_PAGES.length; p++) {
+                    String rawName = p < KeyboardData.EMOJI_PAGE_NAMES.length
+                            ? KeyboardData.EMOJI_PAGE_NAMES[p]
+                            : ("Halaman " + (p + 1));
+                    String cleanName = rawName.replaceFirst("^\\d+\\.\\s*", "");
+                    PickerPage catPage = new PickerPage(cleanName);
+                    String[][] rows = KeyboardData.ALL_EMOJI_PAGES[p];
+                    for (String[] row : rows) {
+                        for (String em : row) {
+                            if (em == null || em.isEmpty()) continue;
+                            if (globalSeen.add("text::" + em)) {
+                                JSONObject o = new JSONObject();
+                                o.put("type", "text"); o.put("label", em); o.put("value", em);
+                                catPage.items.add(o);
+                            }
+                        }
+                    }
+                    if (!catPage.items.isEmpty()) pages.add(catPage);
                 }
-            }
-            // Gboard-like compact emoji panel fallback, paginated in groups of 40.
-            if (!emojiMode) {
-                String[] emoji = {"😀","😃","😄","😁","😆","🥹","😂","🤣","😊","😍","🥰","😘","😎","🤗","🤔","😴","😭","😅","😇","🙌","👏","👍","👎","🙏","💪","❤️","💖","💯","🔥","✨","🎉","🎊","🌹","☕","🍰","🌈","⭐","🌟","💐","🤝","💡","📚","✍️","🎯","🚀","🌻","🐱","🐼","🦋","🍀","🤩","😋","😜","🤪","😌","🥳","🤝","🫶","💐","🌷","🌸","🌺","🌼","🌞","🌙","⚡","☀️","🌈","🍓","🍉","🍕","🍔","🍟","🎂","🧁","🐶","🐻","🐸","🐰","🦄","🐝","🐬","🦁","🐨","🐧","🦊","🌍","🎁","🎈","🎵","🎶","🏆","💌","💬","✅","❌","💤","💫","🧡","💛","💚","💙","💜","🤍","🖤","🤎","💞","💕","💗","💓","💘","💝","💟","🩷","🩵","🩶"};
+            } else {
+                final int stickerPageSize = 40;
+                JSONArray recent = loadRecentStickers();
+                if (recent.length() > 0) {
+                    PickerPage pRecent = new PickerPage("Stiker Terbaru");
+                    for (int j = 0; j < recent.length(); j++) {
+                        JSONObject o = recent.optJSONObject(j);
+                        if (o == null) continue;
+                        String val = o.optString("value", "");
+                        if (!val.isEmpty() && globalSeen.add(o.optString("type", "text") + "::" + val)) {
+                            pRecent.items.add(o);
+                        }
+                    }
+                    if (!pRecent.items.isEmpty()) pages.add(pRecent);
+                }
+                JSONArray saved = loadStickerItems();
+                if (saved.length() > 0) {
+                    PickerPage pSaved = new PickerPage("Stiker Tersimpan");
+                    for (int j = saved.length() - 1; j >= 0; j--) {
+                        JSONObject o = saved.optJSONObject(j);
+                        if (o == null) continue;
+                        String val = o.optString("value", "");
+                        if (!val.isEmpty() && globalSeen.add(o.optString("type", "text") + "::" + val)) {
+                            pSaved.items.add(o);
+                        }
+                    }
+                    if (!pSaved.items.isEmpty()) pages.add(pSaved);
+                }
+                java.util.ArrayList<JSONObject> extraStickers = new java.util.ArrayList<>();
+                String[] emoji = {"😀","😃","😄","😁","😆","🥹","😂","🤣","😊","😍","🥰","😘","😎","🤗","🤔","😴","😭","😅","😇","🙌","👏","👍","👎","🙏","💪","❤️","💖","💯","🔥","✨","🎉","🎊","🌹","☕","🍰","🌈","⭐","🌟","💐","🤝","💡","📚","✍️","🎯","🚀","🌻","🐱","🐼","🦋","🍀","🤩","😋","😜","🤪","😌","🥳","🫶","🌷","🌸","🌺","🌼","🌞","🌙","⚡","☀️","🍓","🍉","🍕","🍔","🍟","🎂","🧁","🐶","🐻","🐸","🐰","🦄","🐝","🐬","🦁","🐨","🐧","🦊","🌍","🎁","🎈","🎵","🎶","🏆","💌","💬","✅","❌","💤","💫","🧡","💛","💚","💙","💜","🤍","🖤","🤎","💞","💕","💗","💓","💘","💝","💟","🩷","🩵","🩶"};
                 for (String em : emoji) {
-                    JSONObject o = new JSONObject();
-                    o.put("type", "text"); o.put("label", "Stiker " + em); o.put("value", em);
-                    if (seen.add("text::" + em)) catalog.add(o);
+                    if (globalSeen.add("text::" + em)) {
+                        JSONObject o = new JSONObject();
+                        o.put("type", "text"); o.put("label", "Stiker " + em); o.put("value", em);
+                        extraStickers.add(o);
+                    }
                 }
                 String[] phrases = {"Halo", "Terima kasih", "Siap", "Mantap", "Semangat", "Maaf", "Setuju", "Oke", "Selamat", "Sukses", "Aamiin", "Keren", "Lucu", "Sabar", "Gas", "Ayo", "Sampai jumpa", "Selamat pagi", "Selamat malam", "Alhamdulillah"};
                 String[] suffixes = {"", "!", "!!", " ❤️", " ✨", " 🙏", " 👍", " 😄", " 🌹", " 💯"};
@@ -4926,10 +5087,10 @@ public class KeyboardService extends InputMethodService implements CustomKeyboar
                     for (String em : emoji) {
                         for (String suffix : suffixes) {
                             String value = em + " " + phrase + suffix;
-                            if (seen.add("text::" + value)) {
+                            if (globalSeen.add("text::" + value)) {
                                 JSONObject o = new JSONObject();
                                 o.put("type", "text"); o.put("label", value); o.put("value", value);
-                                catalog.add(o);
+                                extraStickers.add(o);
                             }
                             if (++comboCount >= 1000) break;
                         }
@@ -4937,66 +5098,177 @@ public class KeyboardService extends InputMethodService implements CustomKeyboar
                     }
                     if (comboCount >= 1000) break;
                 }
+                int stPageNum = 1;
+                for (int start = 0; start < extraStickers.size(); start += stickerPageSize) {
+                    PickerPage sp = new PickerPage("Stiker Koleksi " + stPageNum++);
+                    int end = Math.min(extraStickers.size(), start + stickerPageSize);
+                    for (int k = start; k < end; k++) sp.items.add(extraStickers.get(k));
+                    pages.add(sp);
+                }
             }
+            if (pages.isEmpty()) {
+                pages.add(new PickerPage(emojiMode ? "Emoji" : "Stiker"));
+            }
+
+            final float density = getResources().getDisplayMetrics().density;
             final android.widget.LinearLayout box = new android.widget.LinearLayout(this);
             box.setOrientation(android.widget.LinearLayout.VERTICAL);
-            int pad = (int)(8 * getResources().getDisplayMetrics().density + .5f);
+            int pad = (int)(8 * density + .5f);
             box.setPadding(pad, pad, pad, pad);
+
             final android.widget.TextView counter = new android.widget.TextView(this);
             counter.setGravity(android.view.Gravity.CENTER);
+            counter.setTextSize(13);
+            counter.setTypeface(null, android.graphics.Typeface.BOLD);
             counter.setPadding(0, pad / 2, 0, pad / 2);
+            if (Build.VERSION.SDK_INT >= 19) {
+                counter.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            }
             box.addView(counter, new android.widget.LinearLayout.LayoutParams(-1, -2));
+
+            final android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+            scroll.setFillViewport(true);
             final android.widget.GridLayout grid = new android.widget.GridLayout(this);
             grid.setColumnCount(5);
-            box.addView(grid, new android.widget.LinearLayout.LayoutParams(-1, (int)(350 * getResources().getDisplayMetrics().density + .5f)));
+            scroll.addView(grid, new android.widget.FrameLayout.LayoutParams(-1, -2));
+
+            final int[] page = new int[]{0};
+            final Runnable[] render = new Runnable[1];
+            final float swipeThresh = 48 * density;
+
+            final android.widget.FrameLayout swipeContainer = new android.widget.FrameLayout(this) {
+                private float downX = 0f, downY = 0f;
+                private boolean tracking = false;
+                private boolean triggered = false;
+
+                @Override
+                public boolean onInterceptTouchEvent(android.view.MotionEvent ev) {
+                    int action = ev.getActionMasked();
+                    if (action == android.view.MotionEvent.ACTION_DOWN) {
+                        downX = ev.getX(0);
+                        downY = ev.getY(0);
+                        tracking = true;
+                        triggered = false;
+                    } else if (action == android.view.MotionEvent.ACTION_POINTER_DOWN && !triggered) {
+                        downX = ev.getX(0);
+                        downY = ev.getY(0);
+                        tracking = true;
+                    } else if (action == android.view.MotionEvent.ACTION_MOVE && tracking && !triggered) {
+                        float dx = ev.getX(0) - downX;
+                        float dy = ev.getY(0) - downY;
+                        if (Math.abs(dx) > swipeThresh && Math.abs(dx) > Math.abs(dy) * 1.45f) {
+                            triggered = true;
+                            handleHorizontalPageSwipe(dx < 0);
+                            return true;
+                        }
+                    } else if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) {
+                        tracking = false;
+                        triggered = false;
+                    }
+                    return super.onInterceptTouchEvent(ev);
+                }
+
+                @Override
+                public boolean onTouchEvent(android.view.MotionEvent ev) {
+                    int action = ev.getActionMasked();
+                    if (action == android.view.MotionEvent.ACTION_MOVE && tracking && !triggered) {
+                        float dx = ev.getX(0) - downX;
+                        float dy = ev.getY(0) - downY;
+                        if (Math.abs(dx) > swipeThresh && Math.abs(dx) > Math.abs(dy) * 1.45f) {
+                            triggered = true;
+                            handleHorizontalPageSwipe(dx < 0);
+                            return true;
+                        }
+                    } else if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) {
+                        tracking = false;
+                        triggered = false;
+                    }
+                    return true;
+                }
+
+                private void handleHorizontalPageSwipe(boolean forward) {
+                    if (forward) {
+                        if (page[0] + 1 < pages.size()) {
+                            page[0]++;
+                            scroll.scrollTo(0, 0);
+                            render[0].run();
+                        } else {
+                            announcePickerStatus(counter, "Halaman terakhir: " + pages.get(page[0]).title);
+                        }
+                    } else {
+                        if (page[0] > 0) {
+                            page[0]--;
+                            scroll.scrollTo(0, 0);
+                            render[0].run();
+                        } else {
+                            announcePickerStatus(counter, "Halaman pertama: " + pages.get(page[0]).title);
+                        }
+                    }
+                }
+            };
+            swipeContainer.addView(scroll, new android.widget.FrameLayout.LayoutParams(-1, -1));
+            box.addView(swipeContainer, new android.widget.LinearLayout.LayoutParams(-1, (int)(330 * density + .5f)));
+
             final android.widget.LinearLayout nav = new android.widget.LinearLayout(this);
             nav.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+            nav.setPadding(0, pad / 2, 0, 0);
             box.addView(nav, new android.widget.LinearLayout.LayoutParams(-1, -2));
-            final int[] page = new int[]{0};
+
             final android.app.AlertDialog dialog = UiKit.dialog(this, prefs)
-                .setTitle(emojiMode ? "Emoji" : "Stiker & emoji")
+                .setTitle(emojiMode ? "Emoji" : "Stiker & Emoji")
                 .setView(box)
                 .create();
-            final android.widget.Button prev = new android.widget.Button(this);
-            prev.setText("‹ Sebelumnya"); prev.setAllCaps(false);
-            final android.widget.Button next = new android.widget.Button(this);
-            next.setText("Berikutnya ›"); next.setAllCaps(false);
-            final android.widget.Button manage = new android.widget.Button(this);
-            manage.setText(emojiMode ? "Hapus" : "Kelola"); manage.setAllCaps(false);
-            if (emojiMode) manage.setContentDescription("Hapus karakter sebelum kursor");
-            nav.addView(prev, new android.widget.LinearLayout.LayoutParams(0, -2, 1f));
-            nav.addView(next, new android.widget.LinearLayout.LayoutParams(0, -2, 1f));
-            nav.addView(manage, new android.widget.LinearLayout.LayoutParams(0, -2, 1f));
-            Runnable[] render = new Runnable[1];
+
+            final android.widget.Button btnBackKb = new android.widget.Button(this);
+            btnBackKb.setText("⌨️ Tampilkan Keyboard");
+            btnBackKb.setAllCaps(false);
+            btnBackKb.setContentDescription("Tampilkan keyboard dan kembali");
+
+            final android.widget.Button btnAction = new android.widget.Button(this);
+            btnAction.setText(emojiMode ? "⌫ Hapus" : "Kelola Stiker");
+            btnAction.setAllCaps(false);
+            btnAction.setContentDescription(emojiMode ? "Hapus satu emoji atau karakter sebelum kursor" : "Buka pengelola stiker");
+
+            android.widget.LinearLayout.LayoutParams lpLeft = new android.widget.LinearLayout.LayoutParams(0, -2, 1.4f);
+            lpLeft.rightMargin = (int)(6 * density);
+            nav.addView(btnBackKb, lpLeft);
+            nav.addView(btnAction, new android.widget.LinearLayout.LayoutParams(0, -2, 1f));
+
             render[0] = () -> {
                 grid.removeAllViews();
-                int pages = Math.max(1, (catalog.size() + pageSize - 1) / pageSize);
-                int from = page[0] * pageSize, to = Math.min(catalog.size(), from + pageSize);
-                counter.setText("Halaman " + (page[0] + 1) + " dari " + pages + " • " + catalog.size() + (emojiMode ? " emoji" : " stiker"));
-                prev.setEnabled(page[0] > 0); next.setEnabled(page[0] + 1 < pages);
-                for (int i = from; i < to; i++) {
-                    final JSONObject item = catalog.get(i);
+                PickerPage curPage = pages.get(page[0]);
+                String headerTxt = "Halaman " + (page[0] + 1) + "/" + pages.size() + ": " + curPage.title + " (" + curPage.items.size() + ")";
+                counter.setText(headerTxt);
+                String spokenPage = "Halaman " + (page[0] + 1) + " dari " + pages.size() + ": " + curPage.title;
+                counter.setContentDescription(spokenPage + ". Geser kiri atau kanan untuk ganti halaman, geser atas atau bawah untuk gulir.");
+                announcePickerStatus(counter, spokenPage);
+
+                for (int i = 0; i < curPage.items.size(); i++) {
+                    final JSONObject item = curPage.items.get(i);
                     String value = item.optString("value", "");
                     android.widget.Button b = new android.widget.Button(this);
-                    b.setAllCaps(false); b.setMinHeight((int)(42 * getResources().getDisplayMetrics().density + .5f));
-                    b.setPadding(0, 0, 0, 0); b.setTextSize(20);
+                    b.setAllCaps(false);
+                    b.setMinHeight((int)(44 * density + .5f));
+                    b.setPadding(0, 0, 0, 0);
+                    b.setTextSize(20);
                     String label = value;
-                    if (label.length() > 5) label = label.substring(0, 5) + "…";
+                    if (label.length() > 6) label = label.substring(0, 6) + "…";
                     b.setText(label);
                     b.setContentDescription(emojiMode ? value : (item.optString("label", "Stiker") + ": " + value));
                     android.widget.GridLayout.LayoutParams lp = new android.widget.GridLayout.LayoutParams();
-                    lp.width = 0; lp.height = (int)(42 * getResources().getDisplayMetrics().density + .5f);
+                    lp.width = 0;
+                    lp.height = (int)(44 * density + .5f);
                     lp.columnSpec = android.widget.GridLayout.spec(android.widget.GridLayout.UNDEFINED, 1f);
                     lp.setMargins(2, 2, 2, 2);
                     grid.addView(b, lp);
                     b.setOnClickListener(v -> {
                         try {
                             if (emojiMode) {
-                                // Emoji disisipkan sebagai teks; panel tetap terbuka supaya bisa memilih beberapa emoji.
                                 String emojiChosen = item.optString("value", "");
                                 if (!emojiChosen.isEmpty()) {
                                     InputConnection emojiIc = getCurrentInputConnection();
                                     if (emojiIc != null) emojiIc.commitText(emojiChosen, 1);
+                                    recordEmojiUsage(emojiChosen);
                                     playCustomSound("ketik"); vibrate(20);
                                 }
                                 return;
@@ -5007,7 +5279,6 @@ public class KeyboardService extends InputMethodService implements CustomKeyboar
                             if ("image".equals(type)) {
                                 commitStickerImage(chosen, item.optString("label", "Stiker gambar"));
                             } else if (!chosen.isEmpty()) {
-                                // Kirim katalog emoji/teks sebagai gambar WebP, bukan mengetikkan teks ke kotak pesan.
                                 String stickerUri = createTextStickerImage(chosen);
                                 if (stickerUri != null) commitStickerImage(stickerUri, item.optString("label", "Stiker"));
                                 else Toast.makeText(this, "Gambar stiker gagal dibuat.", Toast.LENGTH_SHORT).show();
@@ -5017,20 +5288,23 @@ public class KeyboardService extends InputMethodService implements CustomKeyboar
                     });
                 }
             };
-            prev.setOnClickListener(v -> { if (page[0] > 0) { page[0]--; render[0].run(); } });
-            next.setOnClickListener(v -> { int pages = Math.max(1, (catalog.size() + pageSize - 1) / pageSize); if (page[0] + 1 < pages) { page[0]++; render[0].run(); } });
-            manage.setOnClickListener(v -> {
+
+            btnBackKb.setOnClickListener(v -> {
+                dialog.dismiss();
+                announceForAccessibility("Kembali ke keyboard");
+            });
+            btnAction.setOnClickListener(v -> {
                 if (emojiMode) {
-                    InputConnection delIc = getCurrentInputConnection();
-                    if (delIc != null) {
-                        delIc.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL));
-                        delIc.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL));
-                    }
+                    String deleted = deleteLastUnitBeforeCursor(getCurrentInputConnection(), true);
                     playCustomSound("ketik"); vibrate(20);
+                    if (deleted != null && !deleted.isEmpty()) {
+                        announcePickerStatus(counter, "Hapus " + deleted);
+                    }
                 } else {
                     dialog.dismiss(); openStickerStudio();
                 }
             });
+
             render[0].run();
             // IME is a service window, not an Activity window. Attach the dialog to the live IME token.
             android.view.Window w = dialog.getWindow();
@@ -5042,12 +5316,20 @@ public class KeyboardService extends InputMethodService implements CustomKeyboar
             }
             dialog.show();
             if (dialog.getWindow() != null) {
-                dialog.getWindow().setLayout((int)(Math.min(420, getResources().getDisplayMetrics().widthPixels / getResources().getDisplayMetrics().density - 24) * getResources().getDisplayMetrics().density), -2);
+                dialog.getWindow().setLayout((int)(Math.min(420, getResources().getDisplayMetrics().widthPixels / density - 24) * density), -2);
             }
         } catch (Throwable e) {
-            // Never let a picker failure terminate the keyboard service.
             try { Toast.makeText(this, emojiMode ? "Panel emoji tidak dapat dibuka. Keyboard tetap aktif." : "Panel stiker tidak dapat dibuka. Keyboard tetap aktif.", Toast.LENGTH_LONG).show(); } catch (Exception ignored) {}
         }
+    }
+
+    private void announcePickerStatus(View anchor, String text) {
+        if (text == null || text.isEmpty()) return;
+        try {
+            if (anchor != null && accessibilityManager != null && accessibilityManager.isEnabled()) {
+                anchor.announceForAccessibility(text);
+            }
+        } catch (Throwable ignored) {}
     }
 
     private JSONArray loadStickerItems() {
@@ -5208,9 +5490,8 @@ public void onCommitText(String str) {
                 // Ketukan singkat tetap menggunakan onDelete() dan selalu menghapus satu karakter.
                 // Mode tingkat lanjut hanya mengubah aksi tekan lama; mode nonaktif mempertahankan aksi lama.
                 if ("character".equals(deleteMode)) {
-                    CharSequence one = ic.getTextBeforeCursor(1, 0);
-                    if (one != null && one.length() > 0) lastDeletedUndoText = one.toString();
-                    ic.deleteSurroundingText(1, 0);
+                    String deleted = deleteLastUnitBeforeCursor(ic, true);
+                    if (deleted != null && !deleted.isEmpty()) lastDeletedUndoText = deleted;
                 } else if ("paragraph".equals(deleteMode)) {
                     CharSequence before = ic.getTextBeforeCursor(5000, 0);
                     if (before != null && before.length() > 0) {
@@ -5367,6 +5648,7 @@ public void onCommitText(String str) {
 
             if (!isSensitive) {
                 if (str.equals(" ") || str.equals("\n")) {
+                    wordSpokenOnLastSpace = false;
                     if (!actualWordForSpace.isEmpty()) {
                         sessionWordsTyped++;
                         maybeSpeakQwertyWord(actualWordForSpace);
@@ -5483,8 +5765,19 @@ public void onCommitText(String str) {
         if (ic != null) {
             try {
                 CharSequence before = ic.getTextBeforeCursor(64, 0);
-                if (before != null) {
-                    return extractTrailingWord(before);
+                if (before != null && before.length() > 0) {
+                    String w = extractTrailingWord(before);
+                    if (!w.isEmpty()) return w;
+                    // Jika kata diakhiri tanda baca (mis. "halo," atau "apa?"), ambil token non-spasi terakhir
+                    int end = before.length();
+                    if (!Character.isWhitespace(before.charAt(end - 1))) {
+                        int start = end;
+                        while (start > 0 && !Character.isWhitespace(before.charAt(start - 1))) {
+                            start--;
+                        }
+                        if (start < end) return before.subSequence(start, end).toString();
+                    }
+                    return "";
                 }
             } catch (Throwable ignored) {}
         }
@@ -5517,6 +5810,20 @@ public void onCommitText(String str) {
         } catch (Throwable ignored) {}
     }
 
+    @Override
+    public boolean consumeWordSpokenOnSpace() {
+        boolean r = wordSpokenOnLastSpace;
+        wordSpokenOnLastSpace = false;
+        return r;
+    }
+
+    @Override
+    public boolean consumeDeleteSpoken() {
+        boolean r = deleteSpokenOnLastDelete;
+        deleteSpokenOnLastDelete = false;
+        return r;
+    }
+
     private void maybeSpeakQwertyChar(String chStr) {
         if (isBrailleModeActive || prefs == null) return;
         String mode = prefs.getString("qwerty_tts_echo", "off");
@@ -5524,19 +5831,23 @@ public void onCommitText(String str) {
         if (prefs.getBoolean("qwerty_echo_use_screen_reader", false)) {
             if (brailleTTSManager != null) brailleTTSManager.stop();
             announceForAccessibility(chStr);
+            if (chStr != null && chStr.startsWith("Hapus ")) deleteSpokenOnLastDelete = true;
             return;
         }
         if (brailleTTSManager == null) brailleTTSManager = new BrailleTTSManager(this, prefs, null);
         brailleTTSManager.speak(chStr, true);
+        if (chStr != null && chStr.startsWith("Hapus ")) deleteSpokenOnLastDelete = true;
     }
 
-    private void maybeSpeakQwertyWord(String word) {
+    private void maybeSpeakQwertyWord(final String word) {
         if (isBrailleModeActive || prefs == null || word == null || word.isEmpty()) return;
         String mode = prefs.getString("qwerty_tts_echo", "off");
         if (!"word".equals(mode) && !"char_word".equals(mode)) return;
+        wordSpokenOnLastSpace = true;
         if (prefs.getBoolean("qwerty_echo_use_screen_reader", false)) {
             if (brailleTTSManager != null) brailleTTSManager.stop();
-            announceForAccessibility(word);
+            // Sedikit jeda 30ms agar event pengumuman kata selalu menang atas fokus sentuh "Spasi" di TalkBack
+            imeHandler.postDelayed(() -> announceForAccessibility(word), 30L);
             return;
         }
         if (brailleTTSManager == null) brailleTTSManager = new BrailleTTSManager(this, prefs, null);
@@ -5748,6 +6059,7 @@ public void onCommitText(String str) {
     public void onDelete() {
         android.view.inputmethod.InputConnection ic = getCurrentInputConnection();
         if (ic == null) return;
+        deleteSpokenOnLastDelete = false;
         try {
             // Kalau ada teks terpilih (Select All / long-press / TalkBack select),
             // hapus seluruh seleksi dulu — sama seperti keyboard sistem & Gboard.
@@ -5760,29 +6072,18 @@ public void onCommitText(String str) {
                 ic.commitText("", 1);
                 syncQwertyWordBufFromCursor(ic);
             } else {
-                // Ambil karakter yang akan dihapus sebelum backspace agar buffer kata tetap akurat
-                CharSequence beforeOne = null;
-                try { beforeOne = ic.getTextBeforeCursor(1, 0); } catch (Throwable ignored) {}
-                boolean deleted = false;
-                try {
-                    deleted = ic.deleteSurroundingText(1, 0);
-                } catch (Throwable ignored) {}
-                if (!deleted) {
-                    try {
-                        ic.sendKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DEL));
-                        ic.sendKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_DEL));
-                    } catch (Throwable ignored) {}
-                }
-                // Sinkronkan qwertyWordBuf setelah hapus (fallback pangkas 1 huruf terakhir jika getTextBeforeCursor null)
+                // Hapus 1 unit karakter atau 1 emoji utuh (surrogate/ZWJ/VS16) sekaligus
+                String deletedUnit = deleteLastUnitBeforeCursor(ic, true);
                 if (qwertyWordBuf.length() > 0) {
-                    qwertyWordBuf.deleteCharAt(qwertyWordBuf.length() - 1);
+                    int bufDel = Math.min(qwertyWordBuf.length(), Math.max(1, deletedUnit.length()));
+                    qwertyWordBuf.delete(qwertyWordBuf.length() - bufDel, qwertyWordBuf.length());
                 }
                 syncQwertyWordBufFromCursor(ic);
-                if (beforeOne != null && beforeOne.length() > 0 && !isBrailleModeActive) {
+                if (deletedUnit != null && !deletedUnit.isEmpty() && !isBrailleModeActive) {
                     EditorInfo eiDel = null;
                     try { eiDel = getCurrentInputEditorInfo(); } catch (Throwable ignored) {}
                     if (!isPasswordOrSensitiveEditor(eiDel)) {
-                        maybeSpeakQwertyChar("Hapus " + beforeOne);
+                        maybeSpeakQwertyChar("Hapus " + deletedUnit);
                     }
                 }
             }
