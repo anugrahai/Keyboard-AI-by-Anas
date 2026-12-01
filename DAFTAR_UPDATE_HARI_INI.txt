@@ -1,7 +1,26 @@
-SMART TOOLS AND TYPING AI BY ANAS — DAFTAR UPDATE v36.6
-(Layanan Keyboard & Aksesibilitas: Keyboard AI by Anas)
+SMART TOOLS AND TYPING AI BY ANAS — DAFTAR UPDATE v36.7
+(Layanan Keyboard dan Aksesibilitas: Keyboard AI by Anas)
 
-Pembaruan & Perbaikan v36.6:
+Pembaruan dan Perbaikan v36.7:
+
+1. KAMERA DAN SELFIE TUNANETRA PRESISI TINGGI + SONAR BEAT (KHUSUS MODE PREMIUM):
+   - Fitur Kamera dan Selfie Tunanetra kini masuk ke dalam paket Mode Premium.
+   - Dilengkapi Sonar Beat pemandu real-time: saat kamera belum menemukan objek atau posisi masih miring, bunyi beat lambat dan bernada rendah; makin pas dan lurus bingkainya, beat berbunyi makin cepat dengan nada makin tinggi; saat 100 persen lurus stabil, beat berbunyi cepat rapat lalu kamera otomatis memotret dengan efek suara jepret kamera mekanis.
+   - Mendukung 3 mode pemotretan: Selfie Wajah, Setengah Badan, dan Seluruh Badan (mendukung berdiri, duduk, maupun baring/tidur), kamera depan dan belakang, serta Setelan TTS khusus kamera yang muncul sekali di awal (terpisah dari TTS Braille agar bebas gonta-ganti suara).
+   - Panduan suara menghormati kecepatan pembaca layar atau TTS (baik sangat pelan 15 persen maupun cepat) tanpa memotong kalimat di tengah jalan, serta memberi arahan lengkap (maju, mundur, atas, bawah, kiri, kanan, putar kepala, dan putar kemiringan HP).
+   - Peringatan Mode Super Ketat: mode ketelitian Super Ketat sengaja dibuat sulit karena mengejar tingkat keakuratan dan kelurusan sekitar 90 hingga 95 persen lebih (batas miring HP hanya sekitar 4,2 derajat dan kepala 4,8 derajat) agar hasil foto benar-benar rapi seperti foto orang awas. Untuk penggunaan santai sehari-hari, tersedia pilihan ketelitian Normal atau Santai.
+
+2. FILE MANAGER PRO ALL-IN-ONE (KHUSUS MODE PREMIUM) DAN PENAMPIL GAMBAR ZOOM:
+   - Pemutar Video dan Musik terpisah di halaman utama dihapus dan dipusatkan ke dalam File Manager Pro.
+   - Menu Semua Gambar, Semua Audio dan Musik, Semua Video, dan Semua Dokumen kini memindai seluruh folder perangkat (termasuk folder Smart Keyboard, Smart Tools, Download, Kartu SD, USB, dan WhatsApp) serta langsung terhubung dengan pemutar media universal (mendukung MKV, WebM, MP4, OPUS, WAV, MP3, dan lainnya dengan mode Auto-Next serta Ulangi).
+   - Penambahan tombol Pilih Semua di pojok kanan atas, pengangkatan bar aksi bawah agar nyaman di atas tombol kembali sistem, gulir daftar mulus ramah pembaca layar, perhitungan total ukuran MB/KB saat menghapus folder atau berkas, serta bacaan kapasitas Terpakai, Tersedia, dan Total.
+   - Gambar hasil jepretan kamera atau dari File Manager langsung terbuka di Penampil Gambar Zoom dengan tombol Deskripsi AI, Baca Teks OCR, Bagikan, dan Hapus.
+
+3. PENDESKRIPSI GAMBAR AI VISION BERSIH DAN AI NOTULEN RAPAT MULTI-PROVIDER:
+   - Hasil pembacaan gambar AI Vision kini langsung menjelaskan isi gambar tanpa kata pengantar seperti "Berikut adalah..." maupun simbol Markdown.
+   - AI Notulen Rapat dan Audio kini bisa memilih provider pengenal audio (Google Gemini, Grok xAI, Groq Cepat, OpenAI, DeepSeek ASR, maupun Whisper Offline Lokal) sesuai kunci API yang sudah diisi.
+
+4. PEMBARUAN RILIS v36.6 (TERMASUK DI DALAMNYA):
 1. NAVIGASI TAB HALAMAN UTAMA LEBIH BERSIH & RAPI:
    - Menghapus bar/tombol "Ketuk untuk lompat langsung" yang mengganggu di atas baris tab bawah.
    - Merapikan tata letak 5 tab utama serta konsistensi judul & posisi gulir saat kembali dari sub-halaman agar tidak bertumpuk.

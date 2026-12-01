@@ -1,6 +1,6 @@
 # Smart Tools and Typing AI by Anas (`Keyboard AI by Anas`)
 
-**Versi Terbaru:** v36.6  
+**Versi Terbaru:** v36.7  
 **Developer:** Anugerah Anas  
 **Nama Layanan Keyboard & Aksesibilitas:** `Keyboard AI by Anas`  
 **Nama Aplikasi (Launcher & Suite Alat Cerdas):** `Smart Tools and Typing AI by Anas`
@@ -9,7 +9,11 @@ Aplikasi all-in-one Android yang menggabungkan **Keyboard AI & Braille Aksesibel
 
 ---
 
-## Pembaruan Utama v36.0 – v36.6
+## Pembaruan Utama v36.0 – v36.7
+- **Kamera & Selfie Tunanetra Presisi Tinggi + Sonar Beat + File Manager Pro All-in-One (v36.7)**:
+  - **Kamera dan Selfie Tunanetra (Mode Premium)**: Panduan suara real-time yang menghormati kecepatan TTS pengguna (mulai 15% hingga cepat tanpa memotong kalimat), Sonar Beat akustik (lambat saat belum pas/miring, makin cepat & bernada tinggi saat makin lurus hingga jepret otomatis dengan efek suara kamera mekanis), dukungan Selfie Wajah, Setengah Badan, dan Seluruh Badan (berdiri, duduk, hingga baring/tidur), pilihan kamera depan & belakang, 3 tingkat ketelitian (`Super Ketat` ~90–95%+, `Normal`, `Santai`), serta Setup TTS mandiri terpisah dari TTS Braille.
+  - **File Manager Pro All-in-One (Mode Premium)** & **Penampil Gambar Zoom**: Pemindaian lintas folder untuk Audio, Video, Gambar, dan Dokumen di seluruh penyimpanan (termasuk folder Smart Keyboard & WhatsApp), tombol `Pilih Semua` di pojok kanan atas, bar aksi bawah yang nyaman di atas tombol navigasi, perhitungan total MB/KB saat menghapus, bacaan kapasitas `Terpakai / Tersedia / Total`, serta integrasi pemutar media universal (MKV, WebM, MP4, OPUS, WAV, MP3, dll) dengan Auto-Next & Ulangi.
+  - **Pendeskripsi Gambar (AI Vision) Langsung ke Inti & AI Notulen Rapat Multi-Provider**: Hasil AI Vision langsung menjelaskan isi gambar tanpa kata pembuka seperti "Berikut adalah..." atau Markdown; serta AI Notulen Rapat Audio kini mendukung pilihan provider audio `Google Gemini`, `Grok (xAI)`, `Groq (Cepat)`, `OpenAI`, `DeepSeek`, dan `Whisper Offline`.
 - **Navigasi Tab Rapi, Perombakan Emoji (Top 10 Non-Duplikat + Geser Kiri/Kanan + Hapus Utuh 1x Ketuk + Spasi Baca Kata TalkBack) & YouTube Layar Mati Otomatis + TikTok Preview (v36.6)**: Menghapus tombol "lompat langsung" di tab utama dan merapikan posisi kembali; menyimpan 10 emoji tersering di Halaman 1 tanpa tumpang tindih ke kategori di bawahnya, ganti halaman via geser kiri/kanan + pengumuman nama halaman, hapus 1 emoji utuh dalam 1x ketuk, pembacaan kata saat Spasi 100% terdengar di TalkBack, serta pemutar YouTube yang otomatis melanjutkan audio via `MediaPlayerService` saat layar dimatikan (Auto-Next / Ulangi 1 Lagu / 1 Lagu Saja) dan perbaikan pemutaran pratinjau TikTok.
 - **AI Vision Multi-Provider Khusus + DeepSeek `deepseek-flash` & Galeri + Android Share Sheet Universal (v36.5)**: Provider & model pembaca gambar kini terpisah dari chat utama (tersedia di paling atas AI Vision: Google Gemini, DeepSeek, OpenAI, Groq, OpenRouter — tanpa Grok), langsung buka Galeri foto terbaru di atas, serta hadir `ShareReceiverActivity` agar Gambar, Video, Audio, PDF, Dokumen Office, Teks/Kode, & Link bisa langsung dikirim lewat menu Bagikan / Buka Dengan Android.
 - **DeepSeek ASR (`deepseek-asr`) di Input Suara Final (v36.4)**: Dukungan transkripsi suara langsung via endpoint resmi `POST https://api.deepseek.com/v1/tools/asr` dengan encoding WAV 16-bit PCM 16 kHz otomatis (mendukung Bahasa Indonesia, Arab, Inggris, Melayu, Mandarin, dll).

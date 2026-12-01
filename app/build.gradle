@@ -1,0 +1,109 @@
+plugins {
+    id 'com.android.application'
+    id 'com.google.gms.google-services'
+}
+
+android {
+    namespace 'com.annas'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "com.annas"
+        minSdk 24
+        targetSdk 35
+        versionCode 3670
+        versionName "36.7"
+        ndk {
+            abiFilters 'arm64-v8a', 'armeabi-v7a'
+        }
+        externalNativeBuild {
+            cmake {
+                cppFlags "-std=c++17 -O3 -DNDEBUG"
+                arguments "-DANDROID_STL=c++_shared"
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path file('src/main/cpp/CMakeLists.txt')
+            version '3.22.1'
+        }
+    }
+
+    signingConfigs {
+        release {
+            storeFile file('../signing/uu-20261021-0014.p12')
+            storeType 'PKCS12'
+            storePassword 'QqPF4JRUho6Uwo4m'
+            keyAlias 'kunci'
+            keyPassword 'QqPF4JRUho6Uwo4m'
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig signingConfigs.release
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+        debug {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+        resources {
+            excludes += ['/META-INF/{AL2.0,LGPL2.1}', 'META-INF/DEPENDENCIES', 'META-INF/LICENSE*', 'META-INF/NOTICE*', 'META-INF/*.kotlin_module']
+        }
+    }
+
+    androidResources {
+        noCompress += ['mp3', 'm4a']
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
+
+dependencies {
+    // ExploreByTouchHelper: pohon aksesibilitas tombol keyboard (dipakai Mode Percobaan Gaya Gboard).
+    implementation 'androidx.customview:customview:1.1.0'
+    // Native PDF text extraction
+    implementation 'com.tom-roush:pdfbox-android:2.0.27.0'
+    // Offline OCR multi-bahasa (Tesseract 5.5.1 + Leptonica) untuk PDF bergambar/scan
+    implementation 'cz.adaptech.tesseract4android:tesseract4android:4.9.0'
+    // FFmpeg 8.1 Full GPL Native C/NEON Engine (16KB page-size & Android 15 ready) untuk Audio & Video Pro
+    implementation 'dev.ffmpegkit-maintained:ffmpeg-kit-full-gpl:8.1.9'
+    // Firebase Auth & Firestore + Google Sign-In
+    implementation platform('com.google.firebase:firebase-bom:33.8.0')
+    implementation 'com.google.firebase:firebase-auth'
+    implementation 'com.google.firebase:firebase-firestore'
+    implementation 'com.google.android.gms:play-services-auth:21.3.0'
+    // Engine yt-dlp untuk Pengunduh Lagu, Video, Playlist, Channel & YouTube Search
+    implementation 'io.github.junkfood02.youtubedl-android:library:0.18.1'
+    // Media3 ExoPlayer untuk Pemutar Video & Audio Universal (MKV, WebM, MP4, OPUS, FLAC, WAV, MP3, M4A, OGG)
+    implementation 'androidx.media3:media3-exoplayer:1.5.1'
+    // Engine Arsip Lengkap (ZIP, RAR, 7z, TAR, GZ) untuk File Manager Pro
+    implementation 'net.lingala.zip4j:zip4j:2.11.5'
+    implementation 'com.github.junrar:junrar:7.5.5'
+    implementation 'org.apache.commons:commons-compress:1.27.1'
+    implementation 'org.tukaani:xz:1.10'
+    // CameraX & Google ML Kit Offline (Face & Pose Detection) untuk Kamera Selfie & Foto Tunanetra Presisi
+    implementation 'androidx.camera:camera-core:1.4.1'
+    implementation 'androidx.camera:camera-camera2:1.4.1'
+    implementation 'androidx.camera:camera-lifecycle:1.4.1'
+    implementation 'androidx.camera:camera-view:1.4.1'
+    implementation 'com.google.mlkit:face-detection:16.1.7'
+    implementation 'com.google.mlkit:pose-detection:18.0.0-beta5'
+}
