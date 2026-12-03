@@ -2,13 +2,18 @@ package com.annas;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.ColorMatrix;
+import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Matrix;
+import android.graphics.Paint;
 import android.graphics.Point;
 import android.graphics.PointF;
 import android.graphics.Rect;
@@ -33,6 +38,7 @@ import android.view.View;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -47,6 +53,8 @@ import androidx.camera.core.ImageCaptureException;
 import androidx.camera.core.ImageProxy;
 import androidx.camera.core.Preview;
 import androidx.camera.core.SurfaceOrientedMeteringPointFactory;
+import androidx.camera.core.UseCaseGroup;
+import androidx.camera.core.ViewPort;
 import androidx.camera.core.resolutionselector.AspectRatioStrategy;
 import androidx.camera.core.resolutionselector.ResolutionSelector;
 import androidx.camera.core.resolutionselector.ResolutionStrategy;
@@ -121,7 +129,9 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
 
     private PreviewView previewView;
     private TextView tvGuidance, tvSubInfo;
-    private Button btnMode, btnCamSwitch, btnTorch, btnPrecision, btnToggleGuide, btnBeat, btnCaptureNow;
+    private Button btnMode, btnCamSwitch, btnTorch, btnPrecision, btnToggleGuide, btnBeat, btnCaptureNow, btnHelp;
+
+    private static final String PREF_GUIDE_SEEN_PREFIX = "cam_guide_seen_v38_mode_";
 
     private ProcessCameraProvider cameraProvider;
     private Camera boundCamera;
@@ -135,12 +145,18 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
     private volatile boolean focusInFlight = false;
     private volatile boolean focusLockedOk = false;
     private int focusWaitAttempts = 0;
+    private int lastDocStableLines = 0;
+    private int lastDocStableAlnum = 0;
+    private int docConsistentFrames = 0;
+    private int lastAlignedLinesForVerify = 0;
+    private int lastAlignedAlnumForVerify = 0;
 
     private int framingMode = MODE_SELFIE_FACE;
     private int precisionMode = PREC_STRICT;
     private boolean useFrontCamera = true;
     private boolean torchOn = false;
     private volatile boolean guidanceActive = true;
+    private volatile boolean guideModalOpen = false;
     private volatile boolean beatEnabled = true;
     private volatile boolean cameraBound = false;
     private volatile boolean activityActive = false;
@@ -249,6 +265,9 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
         focusWaitAttempts = 0;
         focusLockedOk = false;
         focusInFlight = false;
+        lastDocStableLines = 0;
+        lastDocStableAlnum = 0;
+        docConsistentFrames = 0;
     }
 
     @Override
@@ -320,15 +339,23 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
         header.addView(btnBack);
 
         TextView tvTitle = new TextView(this);
-        tvTitle.setText("Kamera Selfie Tunanetra");
+        tvTitle.setText("Kamera Tunanetra");
         tvTitle.setTextColor(UiKit.textPrimary(prefs));
-        tvTitle.setTextSize(16);
+        tvTitle.setTextSize(15);
         tvTitle.setTypeface(null, Typeface.BOLD);
-        tvTitle.setPadding(UiKit.dp(this, 10), 0, UiKit.dp(this, 6), 0);
+        tvTitle.setPadding(UiKit.dp(this, 8), 0, UiKit.dp(this, 6), 0);
         header.addView(tvTitle, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        Button btnTtsSetup = UiKit.makePillButton(this, "Setelan TTS", UiKit.ACCENT_AI, Color.WHITE,
+        btnHelp = UiKit.makePillButton(this, "Panduan", UiKit.ACCENT_OFFICE, Color.WHITE,
+                v -> showCurrentModeGuideDialog(false));
+        btnHelp.setContentDescription("Panduan lengkap cara memposisikan HP dan objek untuk mode kamera ini");
+        LinearLayout.LayoutParams helpLp = new LinearLayout.LayoutParams(-2, -2);
+        helpLp.rightMargin = UiKit.dp(this, 6);
+        header.addView(btnHelp, helpLp);
+
+        Button btnTtsSetup = UiKit.makePillButton(this, "TTS", UiKit.ACCENT_AI, Color.WHITE,
                 v -> CameraTtsManager.showSetupDialog(this, prefs, ttsManager, null));
+        btnTtsSetup.setContentDescription("Setelan suara TTS kamera");
         header.addView(btnTtsSetup);
         root.addView(header);
 
@@ -336,6 +363,7 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
         FrameLayout stage = new FrameLayout(this);
         previewView = new PreviewView(this);
         previewView.setImplementationMode(PreviewView.ImplementationMode.COMPATIBLE);
+        previewView.setScaleType(PreviewView.ScaleType.FIT_CENTER);
         stage.addView(previewView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
@@ -387,7 +415,7 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
         addRowButtons(row2, btnPrecision, btnToggleGuide, btnBeat);
         controls.addView(row2);
 
-        btnCaptureNow = UiKit.makePillButton(this, "Ambil Foto Sekarang (Manual)", UiKit.ACCENT_AI, Color.WHITE, v -> capturePhotoNow());
+        btnCaptureNow = UiKit.makePillButton(this, "Ambil Foto Sekarang (Manual)", UiKit.ACCENT_AI, Color.WHITE, v -> capturePhotoNow(false));
         btnCaptureNow.setMinimumHeight(UiKit.dp(this, 48));
         controls.addView(btnCaptureNow, new LinearLayout.LayoutParams(-1, -2));
 
@@ -444,8 +472,12 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
                     resetGuidanceState();
                     updateButtonsUi();
                     speakGuide("Mode dipilih: " + getModeLabel(), true);
-                    if (checkPermAfter) ensureCameraPermissionAndStart();
-                    else bindCameraUseCases();
+                    if (checkPermAfter) {
+                        ensureCameraPermissionAndStart();
+                    } else {
+                        bindCameraUseCases();
+                        maybeShowModeGuideOnFirstOpen();
+                    }
                 })
                 .setCancelable(!checkPermAfter)
                 .setNegativeButton(checkPermAfter ? "Lanjutkan" : "Tutup", (d, w) -> {
@@ -480,7 +512,15 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
         future.addListener(() -> {
             try {
                 cameraProvider = future.get();
-                bindCameraUseCases();
+                if (previewView != null) {
+                    previewView.post(() -> {
+                        bindCameraUseCases();
+                        maybeShowModeGuideOnFirstOpen();
+                    });
+                } else {
+                    bindCameraUseCases();
+                    maybeShowModeGuideOnFirstOpen();
+                }
             } catch (Throwable t) {
                 Toast.makeText(this, "Kamera gagal dibuka: " + t.getMessage(), Toast.LENGTH_LONG).show();
             }
@@ -495,29 +535,46 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
                     .requireLensFacing(useFrontCamera ? CameraSelector.LENS_FACING_FRONT : CameraSelector.LENS_FACING_BACK)
                     .build();
 
-            Preview preview = new Preview.Builder().build();
+            ResolutionSelector ratio43 = new ResolutionSelector.Builder()
+                    .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                    .build();
+
+            Preview preview = new Preview.Builder()
+                    .setResolutionSelector(ratio43)
+                    .build();
             preview.setSurfaceProvider(previewView.getSurfaceProvider());
 
             imageCapture = new ImageCapture.Builder()
                     .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+                    .setResolutionSelector(ratio43)
                     .build();
 
             ImageAnalysis.Builder analysisBuilder = new ImageAnalysis.Builder()
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST);
             if (isTextScanMode()) {
-                // Gunakan resolusi tinggi untuk mode Dokumen / KTP / Buku / Layar agar huruf kecil terbaca tajam
+                // Gunakan resolusi tinggi 4:3 (1600x1200) untuk mode Dokumen/KTP/Buku/Layar agar huruf kecil tajam & tepi akurat
                 ResolutionSelector resSel = new ResolutionSelector.Builder()
                         .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
                         .setResolutionStrategy(new ResolutionStrategy(
-                                new Size(1440, 1080),
+                                new Size(1600, 1200),
                                 ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER))
                         .build();
                 analysisBuilder.setResolutionSelector(resSel);
+            } else {
+                analysisBuilder.setResolutionSelector(ratio43);
             }
             ImageAnalysis analysis = analysisBuilder.build();
             analysis.setAnalyzer(analysisExec, this::analyzeFrame);
 
-            boundCamera = cameraProvider.bindToLifecycle(this, selector, preview, imageCapture, analysis);
+            UseCaseGroup.Builder groupBuilder = new UseCaseGroup.Builder()
+                    .addUseCase(preview)
+                    .addUseCase(imageCapture)
+                    .addUseCase(analysis);
+            ViewPort vp = previewView != null ? previewView.getViewPort() : null;
+            if (vp != null) {
+                groupBuilder.setViewPort(vp);
+            }
+            boundCamera = cameraProvider.bindToLifecycle(this, selector, groupBuilder.build());
             if (useFrontCamera) torchOn = false;
             try {
                 if (boundCamera != null && boundCamera.getCameraInfo().hasFlashUnit()) {
@@ -580,7 +637,7 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
 
     @androidx.annotation.OptIn(markerClass = androidx.camera.core.ExperimentalGetImage.class)
     private void analyzeFrame(@NonNull final ImageProxy imageProxy) {
-        if (!guidanceActive || capturingNow || analyzingFrame) {
+        if (!guidanceActive || guideModalOpen || capturingNow || analyzingFrame) {
             imageProxy.close();
             return;
         }
@@ -630,7 +687,8 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
             return;
         }
 
-        final double sharpness = textMode ? computeCenterSharpness(imageProxy) : 20.0;
+        final double[] sharpGrid = textMode ? computeSharpnessGrid4x4(imageProxy, rot) : null;
+        final int[] lumaGrid = textMode ? sampleUprightLumaGrid(imageProxy, rot, 64, 48) : null;
         InputImage inputImg = InputImage.fromMediaImage(mediaImg, rot);
         if (framingMode == MODE_SELFIE_FACE) {
             faceDetector.process(inputImg)
@@ -646,7 +704,7 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
                     });
         } else if (textMode) {
             textRecognizer.process(inputImg)
-                    .addOnSuccessListener(visionText -> handleTextScanResult(visionText, uprightW, uprightH, sharpness))
+                    .addOnSuccessListener(visionText -> handleTextScanResult(visionText, uprightW, uprightH, sharpGrid, lumaGrid))
                     .addOnFailureListener(e -> {
                         currentVisualScore = 0f;
                         steadyStartMs = 0L;
@@ -1098,10 +1156,19 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
         onAlignedReady();
     }
 
-    private void handleTextScanResult(Text visionText, int w, int h, double sharpness) {
+    private static final class PaperBounds {
+        boolean found;
+        float left = 0f, top = 0f, right = 1f, bottom = 1f;
+        boolean cutLeft, cutTop, cutRight, cutBottom;
+    }
+
+    private void handleTextScanResult(Text visionText, int w, int h, double[] sharpGrid, int[] lumaGrid) {
         final boolean isFlatMode = (framingMode == MODE_DOC_FLAT);
         List<Text.TextBlock> blocks = visionText != null ? visionText.getTextBlocks() : null;
         if (blocks == null || blocks.isEmpty()) {
+            lastDocStableAlnum = 0;
+            lastDocStableLines = 0;
+            docConsistentFrames = 0;
             currentVisualScore = isFlatMode ? (smoothAz > 0f && phonePitchFlatness >= 58f ? 0.14f : 0.04f) : 0.05f;
             steadyStartMs = 0L;
             String hint = isFlatMode
@@ -1114,7 +1181,8 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
 
         float minX = 1f, minY = 1f, maxX = 0f, maxY = 0f;
         int lineCount = 0;
-        int totalChars = 0;
+        int alnumChars = 0;
+        int wordCount = 0;
         int leftPageLines = 0;
         int rightPageLines = 0;
         double sumLineH = 0.0;
@@ -1126,13 +1194,32 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
             for (Text.Line line : blk.getLines()) {
                 Rect r = line.getBoundingBox();
                 String txt = line.getText();
-                if (r == null || txt == null || txt.trim().isEmpty()) continue;
-                totalChars += txt.trim().length();
+                if (r == null || txt == null) continue;
+                String clean = txt.trim();
+                if (clean.isEmpty()) continue;
+
+                int lineAlnum = 0;
+                for (int i = 0; i < clean.length(); i++) {
+                    if (Character.isLetterOrDigit(clean.charAt(i))) lineAlnum++;
+                }
+                if (lineAlnum == 0) continue;
+
+                alnumChars += lineAlnum;
+                for (String tok : clean.split("\\s+")) {
+                    int tokAlnum = 0;
+                    for (int i = 0; i < tok.length(); i++) {
+                        if (Character.isLetterOrDigit(tok.charAt(i))) tokAlnum++;
+                    }
+                    if (tokAlnum >= 2 || (tokAlnum == 1 && Character.isDigit(tok.charAt(0)))) {
+                        wordCount++;
+                    }
+                }
+
                 lineCount++;
-                float nx1 = r.left / (float) Math.max(1, w);
-                float ny1 = r.top / (float) Math.max(1, h);
-                float nx2 = r.right / (float) Math.max(1, w);
-                float ny2 = r.bottom / (float) Math.max(1, h);
+                float nx1 = Math.max(0f, r.left / (float) Math.max(1, w));
+                float ny1 = Math.max(0f, r.top / (float) Math.max(1, h));
+                float nx2 = Math.min(1f, r.right / (float) Math.max(1, w));
+                float ny2 = Math.min(1f, r.bottom / (float) Math.max(1, h));
                 float ncx = (nx1 + nx2) * 0.5f;
                 if (ncx < 0.45f) leftPageLines++;
                 else if (ncx > 0.55f) rightPageLines++;
@@ -1142,7 +1229,7 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
                 if (ny2 > maxY) maxY = ny2;
                 sumLineH += (r.height() / (double) Math.max(1, h));
 
-                // Hitung sudut arah penuh [-180 .. +180] memakai mean sirkular agar buku terbalik 180 derajat langsung ketahuan!
+                // Hitung sudut arah penuh [-180 .. +180] memakai mean sirkular agar buku terbalik 180 derajat langsung ketahuan
                 Point[] pts = line.getCornerPoints();
                 if (pts != null && pts.length >= 2) {
                     double dx = pts[1].x - pts[0].x;
@@ -1157,10 +1244,17 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
             }
         }
 
-        if (lineCount == 0 || totalChars < 3) {
+        // Anti-halusinasi: tolak tekstur meja/kain yang kebaca 1-3 karakter acak
+        if (lineCount == 0 || alnumChars < 6 || (wordCount < 2 && alnumChars < 8)) {
+            lastDocStableAlnum = 0;
+            lastDocStableLines = 0;
+            docConsistentFrames = 0;
             currentVisualScore = 0.08f;
             steadyStartMs = 0L;
-            updateGuidance("NO_TEXT", isFlatMode ? "Arahkan kamera lebih jelas ke permukaan tulisan kertas atau kartu" : "Arahkan kamera ke tulisan di layar laptop", "Tulisan masih terlalu sedikit", false);
+            updateGuidance("NO_TEXT",
+                    isFlatMode ? "Belum terbaca tulisan jelas nih, arahkan kamera ke atas kertas, buku, atau KTP"
+                            : "Belum terbaca tulisan jelas, arahkan kamera lurus ke layar laptop",
+                    "Menunggu kata terbaca jelas", false);
             return;
         }
 
@@ -1170,33 +1264,37 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
         float fullAngleDeg = angleCount > 0 ? (float) Math.toDegrees(Math.atan2(sumSin, sumCos)) : 0f;
         float spanW = Math.max(0f, maxX - minX);
         float spanH = Math.max(0f, maxY - minY);
-        boolean twoPageSpread = isFlatMode && leftPageLines >= 2 && rightPageLines >= 2 && spanW > 0.58f;
+        boolean twoPageSpread = isFlatMode && leftPageLines >= 2 && rightPageLines >= 2 && spanW > 0.56f;
 
-        boolean cutL = minX < margin;
-        boolean cutR = maxX > (1f - margin);
-        boolean cutT = minY < margin;
-        boolean cutB = maxY > (1f - margin);
+        // Gabungkan kotak teks OCR dengan deteksi batas fisik kertas/kartu di frame 64x48
+        PaperBounds pb = detectPaperBoundsFromGrid(lumaGrid, 64, 48, minX, minY, maxX, maxY);
+        boolean cutL = (minX < margin) || (pb.found && pb.cutLeft);
+        boolean cutR = (maxX > (1f - margin)) || (pb.found && pb.cutRight);
+        boolean cutT = (minY < margin) || (pb.found && pb.cutTop);
+        boolean cutB = (maxY > (1f - margin)) || (pb.found && pb.cutBottom);
 
-        // Skor kelurusan, orientasi & margin kontinu (0.14 .. 0.96)
         float marginPen = 0f;
-        if (cutL) marginPen += (margin - minX) / margin;
-        if (cutR) marginPen += (maxX - (1f - margin)) / margin;
-        if (cutT) marginPen += (margin - minY) / margin;
-        if (cutB) marginPen += (maxY - (1f - margin)) / margin;
+        if (cutL) marginPen += Math.max(0.35f, (margin - Math.min(minX, pb.left)) / Math.max(0.01f, margin));
+        if (cutR) marginPen += Math.max(0.35f, (Math.max(maxX, pb.right) - (1f - margin)) / Math.max(0.01f, margin));
+        if (cutT) marginPen += Math.max(0.35f, (margin - Math.min(minY, pb.top)) / Math.max(0.01f, margin));
+        if (cutB) marginPen += Math.max(0.35f, (Math.max(maxY, pb.bottom) - (1f - margin)) / Math.max(0.01f, margin));
         float marginScore = Math.max(0f, 1f - Math.min(1f, marginPen * 0.45f));
-        boolean textTooSmall = (avgLineH < 0.011f && spanW < 0.52f && spanH < 0.45f);
-        float sizeScore = textTooSmall ? Math.max(0.2f, avgLineH / 0.011f) : 1.0f;
+
+        boolean textTooSmall = (avgLineH < 0.0115f && spanW < 0.65f && spanH < 0.65f);
+        boolean ultraTinyFullPage = (avgLineH < 0.0092f && (spanW >= 0.65f || spanH >= 0.65f));
+        float sizeScore = (textTooSmall || ultraTinyFullPage) ? Math.max(0.2f, avgLineH / 0.0115f) : 1.0f;
         float orientScore = Math.max(0f, 1f - Math.abs(fullAngleDeg) / 90f);
         currentVisualScore = Math.max(0.14f, Math.min(0.96f,
                 marginScore * 0.44f + sizeScore * 0.22f + orientScore * 0.34f));
 
         String spreadNote = twoPageSpread
                 ? ("2 halaman buku (" + leftPageLines + " kiri, " + rightPageLines + " kanan, " + lineCount + " baris)")
-                : (lineCount + " baris terdeteksi");
+                : (lineCount + " baris, " + wordCount + " kata terbaca");
 
-        // 0. Cek apakah buku / kertas / kartu TERBALIK 180 derajat atau melintang 90 derajat!
+        // 0. Cek orientasi terbalik 180 derajat atau melintang 90 derajat
         if (angleCount >= 1 && Math.abs(fullAngleDeg) > 135f) {
             steadyStartMs = 0L;
+            docConsistentFrames = 0;
             updateGuidance("DOC_UPSIDE_DOWN",
                     "Ups, buku atau kartu ini terbalik nih! Putar balik posisi atas ke bawah 180 derajat ya",
                     "Terbalik 180 derajat - " + spreadNote, false);
@@ -1204,6 +1302,7 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
         }
         if (angleCount >= 1 && fullAngleDeg > 45f) {
             steadyStartMs = 0L;
+            docConsistentFrames = 0;
             updateGuidance("DOC_SIDE_R",
                     "Tulisan posisinya melintang ke bawah nih, putar buku atau HP seperempat putaran ke kanan",
                     "Melintang 90 derajat - " + spreadNote, false);
@@ -1211,53 +1310,65 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
         }
         if (angleCount >= 1 && fullAngleDeg < -45f) {
             steadyStartMs = 0L;
+            docConsistentFrames = 0;
             updateGuidance("DOC_SIDE_L",
                     "Tulisan posisinya melintang ke atas nih, putar buku atau HP seperempat putaran ke kiri",
                     "Melintang 90 derajat - " + spreadNote, false);
             return;
         }
 
-        // 1. Cek jika teks mepet / terpotong dua sisi berlawanan -> terlalu dekat!
+        // 1. Cek jika teks atau tepi fisik kertas mepet kedua sisi berlawanan -> terlalu dekat!
         if ((cutL && cutR) || (cutT && cutB)) {
             steadyStartMs = 0L;
+            docConsistentFrames = 0;
             updateGuidance("DOC_NEAR",
-                    isFlatMode ? "Ups, tulisan penuh hampir kepotong pinggir! Angkat HP lebih tinggi sedikit biar semua huruf muat utuh"
+                    isFlatMode ? "Ups, tepi kertas penuh sampai pinggir layar! Angkat HP lebih tinggi sedikit biar semua huruf dan bingkai masuk utuh"
                             : "Ups, layar laptop terlalu dekat nih! Mundurkan HP sedikit biar semua teks masuk bingkai",
-                    "Tepi tulisan mepet kedua sisi - " + spreadNote, false);
+                    "Tepi mepet kedua sisi - " + spreadNote, false);
             return;
         }
 
-        // 2. Cek setiap celah tepi (kiri, kanan, depan/atas, belakang/bawah) agar 0 huruf tertinggal!
+        // 2. Cek setiap tepi fisik & tepi huruf (kiri, kanan, atas/depan, bawah/belakang)
         if (cutL || cutR || cutT || cutB) {
             steadyStartMs = 0L;
+            docConsistentFrames = 0;
             String key;
             String msg;
             if (cutL) {
                 key = "DOC_L";
                 msg = twoPageSpread
-                        ? "Halaman buku sebelah kiri hampir kepotong, geser HP sedikit ke kiri atau angkat lebih tinggi"
-                        : "Tulisan sebelah kiri hampir kepotong nih, geser HP sedikit ke kiri";
+                        ? "Halaman buku sebelah kiri hampir keluar bingkai, geser HP ke kiri atau angkat lebih tinggi"
+                        : "Sisi kiri kertas atau tulisan hampir kepotong nih, geser HP sedikit ke kiri";
             } else if (cutR) {
                 key = "DOC_R";
                 msg = twoPageSpread
-                        ? "Halaman buku sebelah kanan hampir kepotong, geser HP sedikit ke kanan atau angkat lebih tinggi"
-                        : "Tulisan sebelah kanan hampir kepotong nih, geser HP sedikit ke kanan";
+                        ? "Halaman buku sebelah kanan hampir keluar bingkai, geser HP ke kanan atau angkat lebih tinggi"
+                        : "Sisi kanan kertas atau tulisan hampir kepotong nih, geser HP sedikit ke kanan";
             } else if (cutT) {
                 key = "DOC_T";
-                msg = isFlatMode ? "Baris bagian depan atau atas hampir kepotong, geser HP agak ke depan sedikit"
+                msg = isFlatMode ? "Bagian depan atau atas kertas hampir kepotong, geser HP agak ke depan sedikit"
                         : "Tulisan layar bagian atas hampir kepotong, angkat arah kamera ke atas sedikit";
             } else {
                 key = "DOC_B";
-                msg = isFlatMode ? "Baris bagian belakang atau bawah hampir kepotong, geser HP agak ke belakang sedikit"
+                msg = isFlatMode ? "Bagian belakang atau bawah kertas hampir kepotong, geser HP agak ke belakang sedikit"
                         : "Tulisan layar bagian bawah hampir kepotong, turunkan arah kamera ke bawah sedikit";
             }
             updateGuidance(key, msg, spreadNote, false);
             return;
         }
 
-        // 3. Cek jarak terlalu jauh / kartu kecil belum dekat
+        // 3. Cek jarak terlalu jauh atau kertas panjang banget yang hurufnya kekecilan untuk 1 frame
+        if (ultraTinyFullPage && precisionMode != PREC_RELAXED) {
+            steadyStartMs = 0L;
+            docConsistentFrames = 0;
+            updateGuidance("DOC_SPLIT_PAGE",
+                    "Kertas ini panjang dan hurufnya sangat kecil untuk sekali foto. Dekatkan HP ke bagian atas dulu, lalu pakai tombol Halaman Berikutnya untuk bagian bawah",
+                    "Huruf terlalu kecil untuk 1 foto penuh", false);
+            return;
+        }
         if (textTooSmall) {
             steadyStartMs = 0L;
+            docConsistentFrames = 0;
             updateGuidance("DOC_FAR",
                     isFlatMode ? "Kartu atau tulisannya masih kejauhan nih, turunkan HP lebih dekat sedikit biar semua huruf tajam"
                             : "Tulisan di layar masih kejauhan nih, majukan atau dekatkan HP ke layar laptop",
@@ -1269,6 +1380,7 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
         if (isFlatMode) {
             if (smoothAz <= 0f || phonePitchFlatness < 58f) {
                 steadyStartMs = 0L;
+                docConsistentFrames = 0;
                 updateGuidance("DOC_PITCH_FLAT", "HP belum datar menghadap ke bawah nih, ratakan posisi HP sejajar meja ya", "Posisi belum datar menghadap kertas", false);
                 return;
             }
@@ -1277,6 +1389,7 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
             float maxFlat = getMaxPhoneTiltDeg() + 0.6f;
             if (Math.abs(flatAxDeg) > maxFlat) {
                 steadyStartMs = 0L;
+                docConsistentFrames = 0;
                 boolean leftLow = flatAxDeg > 0;
                 updateGuidance(leftLow ? "FLAT_L" : "FLAT_R",
                         leftLow ? "Sisi kiri HP masih miring turun nih, angkat sisi kiri sedikit biar datar sejajar"
@@ -1286,6 +1399,7 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
             }
             if (Math.abs(flatAyDeg) > maxFlat) {
                 steadyStartMs = 0L;
+                docConsistentFrames = 0;
                 boolean topHigh = flatAyDeg > 0;
                 updateGuidance(topHigh ? "FLAT_UP" : "FLAT_DN",
                         topHigh ? "Bagian depan atas HP terlalu terangkat nih, turunkan ujung depan sedikit biar datar"
@@ -1296,11 +1410,13 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
         } else {
             if (Math.abs(phonePitchFlatness) > 45f) {
                 steadyStartMs = 0L;
+                docConsistentFrames = 0;
                 updateGuidance("SCR_UPRIGHT", "Tegakkan posisi HP menghadap lurus ke layar laptop ya", "Sudut HP belum tegak", false);
                 return;
             }
             if (Math.abs(phoneTiltDeg) > getMaxPhoneTiltDeg()) {
                 steadyStartMs = 0L;
+                docConsistentFrames = 0;
                 boolean fixRight = phoneTiltDeg > 0;
                 updateGuidance(fixRight ? "TILT_R" : "TILT_L",
                         fixRight ? "HP miring ke kiri nih, putar bagian atas HP ke kanan sedikit" : "HP miring ke kanan nih, putar bagian atas HP ke kiri sedikit",
@@ -1312,6 +1428,7 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
         // 5. Cek baris tulisan nyerong sedikit
         if (angleCount >= 1 && Math.abs(fullAngleDeg) > maxAngle) {
             steadyStartMs = 0L;
+            docConsistentFrames = 0;
             boolean rotateRight = fullAngleDeg > 0;
             updateGuidance(rotateRight ? "DOC_ROT_R" : "DOC_ROT_L",
                     rotateRight ? "Baris tulisan agak miring nih, putar HP sedikit ke kanan searah kertas"
@@ -1320,21 +1437,53 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
             return;
         }
 
-        // 6. Cek kunci fokus makro & ketajaman piksel (anti-blur kartu & buku!)
-        double minSharp = focusWaitAttempts >= 3 ? 6.5 : 8.0;
-        if (sharpness < minSharp || focusInFlight) {
-            currentVisualScore = 0.88f;
+        // 6. Cek ketajaman di SEMUA zona area teks (bukan tengah saja!) + kunci AF makro
+        double[] sharpSummary = evaluateSharpnessInBox(sharpGrid, minX, minY, maxX, maxY);
+        double avgBoxSharp = sharpSummary[0];
+        double minBoxSharp = sharpSummary[1];
+        double minAvgReq = (precisionMode == PREC_RELAXED) ? 6.8 : 8.2;
+        double minCornerReq = (precisionMode == PREC_RELAXED) ? 4.2 : 5.2;
+        if (focusInFlight || avgBoxSharp < minAvgReq || minBoxSharp < minCornerReq || (!focusLockedOk && focusWaitAttempts < 3)) {
+            currentVisualScore = 0.86f;
             steadyStartMs = 0L;
+            docConsistentFrames = 0;
             focusWaitAttempts++;
             triggerCenterAutoFocus(true);
-            updateGuidance("DOC_BLUR", "Tahan diam sebentar, kamera mengunci fokus super tajam biar semua huruf jelas",
-                    String.format(Locale.US, "Mengunci fokus (%.1f) - %s", sharpness, spreadNote), false);
+            String blurMsg = (focusWaitAttempts >= 5 && !torchOn && !useFrontCamera)
+                    ? "Tulisan masih agak buram nih, tahan tenang atau nyalakan tombol Lampu biar lebih jelas"
+                    : "Tahan tenang sebentar, kamera mengunci fokus tajam di seluruh halaman";
+            updateGuidance("DOC_BLUR", blurMsg,
+                    String.format(Locale.US, "Fokus tajam %.1f/%.1f - %s", avgBoxSharp, minBoxSharp, spreadNote), false);
             return;
         }
         focusWaitAttempts = 0;
 
+        // 7. Pastikan teks konsisten stabil minimal 2 frame beruntun (anti-kedip / anti-baris hilang)
+        boolean consistent = lastDocStableAlnum > 0
+                && Math.abs(alnumChars - lastDocStableAlnum) <= Math.max(8, lastDocStableAlnum * 0.25)
+                && Math.abs(lineCount - lastDocStableLines) <= Math.max(2, (int) Math.ceil(lastDocStableLines * 0.28));
+        if (!consistent) {
+            lastDocStableAlnum = alnumChars;
+            lastDocStableLines = lineCount;
+            docConsistentFrames = 1;
+            steadyStartMs = 0L;
+            currentVisualScore = 0.92f;
+            updateGuidance("DOC_STABILIZE", "Tulisan sudah masuk utuh, tahan diam sebentar", spreadNote, false);
+            return;
+        }
+        docConsistentFrames++;
+        lastDocStableAlnum = Math.max(lastDocStableAlnum, alnumChars);
+        lastDocStableLines = Math.max(lastDocStableLines, lineCount);
+        if (docConsistentFrames < 2) {
+            currentVisualScore = 0.94f;
+            updateGuidance("DOC_STABILIZE", "Tahan diam sebentar ya...", spreadNote, false);
+            return;
+        }
+
+        lastAlignedLinesForVerify = lineCount;
+        lastAlignedAlnumForVerify = alnumChars;
         currentVisualScore = 1.0f;
-        onAlignedReady(twoPageSpread ? "2 halaman buku sejajar tajam" : spreadNote);
+        onAlignedReady(twoPageSpread ? "2 halaman buku utuh dan tajam" : spreadNote);
     }
 
     private void onAlignedReady() {
@@ -1352,7 +1501,7 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
         long elapsed = now - steadyStartMs;
         if (elapsed >= getHoldDurationMs()) {
             steadyStartMs = 0L;
-            capturePhotoNow();
+            capturePhotoNow(true);
         } else {
             if (tvGuidance != null) {
                 tvGuidance.setText("Cakep! Lurus sempurna, tahan...");
@@ -1387,7 +1536,7 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
             tvSubInfo.setText(subMsg);
         }
 
-        if (ttsManager == null) return;
+        if (ttsManager == null || guideModalOpen) return;
         // Hormati kalimat yang masih dibacakan (aman untuk 15% maupun kecepatan tinggi)
         if (ttsManager.isSpeaking()) return;
 
@@ -1430,15 +1579,17 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
         ttsManager.speak(text, flush);
     }
 
-    private void capturePhotoNow() {
+    private void capturePhotoNow(final boolean isAutoCapture) {
         if (imageCapture == null || capturingNow) return;
         capturingNow = true;
         playShutterClickSound();
 
-        // Simpan ke cache sementara dulu — pengguna bebas Simpan (beri nama), Bagikan, Tanya AI, Baca Teks, atau Buang
+        // Simpan ke cache sementara dulu — pengguna bebas Simpan (beri nama/PDF/TXT), Bagikan, Tanya AI, Baca Teks, atau Buang
         String ts = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
         final File tmpFile = new File(getCacheDir(), "cam_preview_" + ts + ".jpg");
-        final boolean shouldCropDoc = isTextScanMode();
+        final boolean isDocMode = isTextScanMode();
+        final int expectedLines = lastAlignedLinesForVerify;
+        final int expectedAlnum = lastAlignedAlnumForVerify;
         final String suggestedTitle = getSuggestedCaptureTitle();
         final String suggestedName = getSuggestedSaveName(ts);
 
@@ -1446,8 +1597,22 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
         imageCapture.takePicture(opts, analysisExec, new ImageCapture.OnImageSavedCallback() {
             @Override
             public void onImageSaved(@NonNull ImageCapture.OutputFileResults outputFileResults) {
-                if (shouldCropDoc) {
-                    smartCropDocumentWithOcrSafety(tmpFile);
+                if (isDocMode) {
+                    boolean ok = verifyAndEnhanceCapturedDocument(tmpFile, isAutoCapture, expectedLines, expectedAlnum);
+                    if (!ok) {
+                        try { tmpFile.delete(); } catch (Throwable ignored) {}
+                        mainHandler.post(() -> {
+                            if (isFinishing()) return;
+                            capturingNow = false;
+                            resetGuidanceState();
+                            if (tvGuidance != null) {
+                                tvGuidance.setText("Foto barusan kosong atau buram, membidik ulang...");
+                                tvGuidance.setTextColor(Color.parseColor("#FBBF24"));
+                            }
+                            speakGuide("Foto barusan kosong atau kurang jelas karena agak bergerak, tahan sebentar ya, kamera bidik ulang.", true);
+                        });
+                        return;
+                    }
                 }
                 mainHandler.post(() -> {
                     if (isFinishing()) return;
@@ -1472,13 +1637,29 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
         });
     }
 
-    /** Memotong area kosong di luar bingkai kertas/layar secara aman dengan margin lega di sekeliling seluruh teks OCR. */
-    private void smartCropDocumentWithOcrSafety(File jpgFile) {
+    /**
+     * Post-Capture Gate + Safe Full-Frame / Paper-Boundary Crop + Peningkatan Ketajaman Teks:
+     * 1. Menolak hasil auto-capture bila ternyata JPEG finalnya kosong/blur akibat gerak tangan.
+     * 2. Tidak pernah memotong teks di pinggir yang luput terbaca; hanya memangkas meja di luar batas fisik + padding >= 9%.
+     * 3. Memberi sedikit boost kontras dokumen agar hasil scan terlihat super tajam & jernih.
+     */
+    private boolean verifyAndEnhanceCapturedDocument(File jpgFile, boolean isAutoCapture, int expectedLines, int expectedAlnum) {
         Bitmap upright = null;
+        Bitmap enhanced = null;
         Bitmap cropped = null;
         try {
-            Bitmap raw = BitmapFactory.decodeFile(jpgFile.getAbsolutePath());
-            if (raw == null) return;
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(jpgFile.getAbsolutePath(), bounds);
+            int sample = 1;
+            while ((bounds.outWidth / sample) > 3200 || (bounds.outHeight / sample) > 3200) {
+                sample *= 2;
+            }
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = sample;
+            Bitmap raw = BitmapFactory.decodeFile(jpgFile.getAbsolutePath(), opts);
+            if (raw == null) return !isAutoCapture;
+
             int rotDeg = 0;
             try {
                 ExifInterface exif = new ExifInterface(jpgFile.getAbsolutePath());
@@ -1499,54 +1680,359 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
 
             int bw = upright.getWidth();
             int bh = upright.getHeight();
-            Text txt = Tasks.await(textRecognizer.process(InputImage.fromBitmap(upright, 0)), 4, TimeUnit.SECONDS);
-            if (txt == null || txt.getTextBlocks().isEmpty()) {
-                // Tetap tulis versi tegak bila baru dirotasi EXIF agar konsisten
-                if (rotDeg != 0) {
-                    try (FileOutputStream fos = new FileOutputStream(jpgFile, false)) {
-                        upright.compress(Bitmap.CompressFormat.JPEG, 92, fos);
+            Text txt = Tasks.await(textRecognizer.process(InputImage.fromBitmap(upright, 0)), 5, TimeUnit.SECONDS);
+
+            int jpegLines = 0;
+            int jpegAlnum = 0;
+            int minX = bw, minY = bh, maxX = 0, maxY = 0;
+            if (txt != null) {
+                for (Text.TextBlock b : txt.getTextBlocks()) {
+                    for (Text.Line ln : b.getLines()) {
+                        Rect r = ln.getBoundingBox();
+                        String s = ln.getText();
+                        if (r == null || s == null) continue;
+                        int cnt = 0;
+                        for (int i = 0; i < s.length(); i++) {
+                            if (Character.isLetterOrDigit(s.charAt(i))) cnt++;
+                        }
+                        if (cnt == 0) continue;
+                        jpegLines++;
+                        jpegAlnum += cnt;
+                        if (r.left < minX) minX = r.left;
+                        if (r.top < minY) minY = r.top;
+                        if (r.right > maxX) maxX = r.right;
+                        if (r.bottom > maxY) maxY = r.bottom;
                     }
                 }
-                return;
             }
 
-            int minX = bw, minY = bh, maxX = 0, maxY = 0;
-            for (Text.TextBlock b : txt.getTextBlocks()) {
-                Rect r = b.getBoundingBox();
-                if (r == null) continue;
-                if (r.left < minX) minX = r.left;
-                if (r.top < minY) minY = r.top;
-                if (r.right > maxX) maxX = r.right;
-                if (r.bottom > maxY) maxY = r.bottom;
-            }
-            if (maxX <= minX || maxY <= minY) return;
-
-            // Margin aman 9.5% di sekitar blok teks agar foto/logo KTP, header, & tepi bingkai kartu tetap utuh
-            int padX = Math.max(Math.round(bw * 0.095f), 48);
-            int padY = Math.max(Math.round(bh * 0.095f), 48);
-            int cropL = Math.max(0, minX - padX);
-            int cropT = Math.max(0, minY - padY);
-            int cropR = Math.min(bw, maxX + padX);
-            int cropB = Math.min(bh, maxY + padY);
-            int cropW = cropR - cropL;
-            int cropH = cropB - cropT;
-
-            // Hanya potong bila pengurangan bingkai bermakna (> 8%) tetapi tetap besar (> 35% dimensi)
-            if (cropW > bw * 0.35 && cropH > bh * 0.35 && (cropW < bw * 0.94 || cropH < bh * 0.94)) {
-                cropped = Bitmap.createBitmap(upright, cropL, cropT, cropW, cropH);
-                try (FileOutputStream fos = new FileOutputStream(jpgFile, false)) {
-                    cropped.compress(Bitmap.CompressFormat.JPEG, 94, fos);
+            // Anti-foto kosong & anti-drop baris drastis pada auto-capture
+            if (isAutoCapture) {
+                if (jpegAlnum < 6 || jpegLines == 0) {
+                    return false;
                 }
-            } else if (rotDeg != 0) {
-                try (FileOutputStream fos = new FileOutputStream(jpgFile, false)) {
-                    upright.compress(Bitmap.CompressFormat.JPEG, 94, fos);
+                if (expectedAlnum >= 24 && jpegAlnum < Math.round(expectedAlnum * 0.45f)) {
+                    return false;
+                }
+                if (expectedLines >= 5 && jpegLines < Math.round(expectedLines * 0.48f)) {
+                    return false;
                 }
             }
-        } catch (Throwable ignored) {
+
+            // Boost kontras ringan (1.09x) agar tulisan pada KTP/buku terlihat jauh lebih tegas & bersih tanpa merusak warna foto
+            enhanced = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(enhanced);
+            ColorMatrix cm = new ColorMatrix(new float[]{
+                    1.09f, 0f, 0f, 0f, -11f,
+                    0f, 1.09f, 0f, 0f, -11f,
+                    0f, 0f, 1.09f, 0f, -11f,
+                    0f, 0f, 0f, 1f, 0f
+            });
+            Paint p = new Paint(Paint.FILTER_BITMAP_FLAG);
+            p.setColorFilter(new ColorMatrixColorFilter(cm));
+            c.drawBitmap(upright, 0f, 0f, p);
+
+            // Safe Boundary-Aware Crop: jangan pernah crop bila tepi teks dekat pinggir, & selalu lindungi batas fisik kertas!
+            Bitmap finalOut = enhanced;
+            if (jpegAlnum >= 6 && maxX > minX && maxY > minY) {
+                boolean nearEdge = minX < bw * 0.065f || maxX > bw * 0.935f
+                        || minY < bh * 0.065f || maxY > bh * 0.935f;
+                if (!nearEdge) {
+                    int[] bmpGrid = sampleBitmapLumaGrid(enhanced, 64, 48);
+                    PaperBounds pb = detectPaperBoundsFromGrid(
+                            bmpGrid, 64, 48,
+                            minX / (float) bw, minY / (float) bh,
+                            maxX / (float) bw, maxY / (float) bh);
+                    int uMinX = minX, uMinY = minY, uMaxX = maxX, uMaxY = maxY;
+                    if (pb.found) {
+                        uMinX = Math.min(uMinX, Math.round(pb.left * bw));
+                        uMinY = Math.min(uMinY, Math.round(pb.top * bh));
+                        uMaxX = Math.max(uMaxX, Math.round(pb.right * bw));
+                        uMaxY = Math.max(uMaxY, Math.round(pb.bottom * bh));
+                    }
+                    int padX = Math.max(Math.round(bw * 0.09f), 56);
+                    int padY = Math.max(Math.round(bh * 0.09f), 56);
+                    int cropL = Math.max(0, uMinX - padX);
+                    int cropT = Math.max(0, uMinY - padY);
+                    int cropR = Math.min(bw, uMaxX + padX);
+                    int cropB = Math.min(bh, uMaxY + padY);
+                    int cropW = cropR - cropL;
+                    int cropH = cropB - cropT;
+                    if (cropW > bw * 0.40 && cropH > bh * 0.40 && (cropW < bw * 0.90 || cropH < bh * 0.90)) {
+                        cropped = Bitmap.createBitmap(enhanced, cropL, cropT, cropW, cropH);
+                        finalOut = cropped;
+                    }
+                }
+            }
+
+            try (FileOutputStream fos = new FileOutputStream(jpgFile, false)) {
+                finalOut.compress(Bitmap.CompressFormat.JPEG, 95, fos);
+            }
+            return true;
+        } catch (Throwable t) {
+            return !isAutoCapture;
         } finally {
             if (cropped != null && !cropped.isRecycled()) cropped.recycle();
+            if (enhanced != null && !enhanced.isRecycled()) enhanced.recycle();
             if (upright != null && !upright.isRecycled()) upright.recycle();
         }
+    }
+
+    /** Mendeteksi batas fisik kertas/kartu/buku di sekeliling blok teks OCR pada grid 64x48. */
+    private static PaperBounds detectPaperBoundsFromGrid(int[] grid, int gw, int gh,
+                                                       float tMinX, float tMinY, float tMaxX, float tMaxY) {
+        PaperBounds pb = new PaperBounds();
+        if (grid == null || grid.length < gw * gh) return pb;
+
+        int x0 = Math.max(1, Math.min(gw - 2, Math.round(tMinX * gw)));
+        int x1 = Math.max(x0 + 1, Math.min(gw - 2, Math.round(tMaxX * gw)));
+        int y0 = Math.max(1, Math.min(gh - 2, Math.round(tMinY * gh)));
+        int y1 = Math.max(y0 + 1, Math.min(gh - 2, Math.round(tMaxY * gh)));
+
+        // Hitung kecerahan kertas/latar di dalam area teks (kuartil atas / median terang)
+        int[] hist = new int[256];
+        int total = 0;
+        for (int y = y0; y <= y1; y++) {
+            int row = y * gw;
+            for (int x = x0; x <= x1; x++) {
+                int v = grid[row + x];
+                if (v < 0) v = 0;
+                else if (v > 255) v = 255;
+                hist[v]++;
+                total++;
+            }
+        }
+        if (total < 4) return pb;
+        int targetRank = (int) (total * 0.72);
+        int acc = 0;
+        int docRef = 180;
+        for (int i = 0; i < 256; i++) {
+            acc += hist[i];
+            if (acc >= targetRank) {
+                docRef = i;
+                break;
+            }
+        }
+
+        // Hitung profil rata-rata tiap kolom (sepanjang tinggi teks) dan tiap baris (sepanjang lebar teks)
+        float[] colMean = new float[gw];
+        for (int x = 0; x < gw; x++) {
+            int sum = 0;
+            for (int y = y0; y <= y1; y++) sum += grid[y * gw + x];
+            colMean[x] = sum / (float) (y1 - y0 + 1);
+        }
+        float[] rowMean = new float[gh];
+        for (int y = 0; y < gh; y++) {
+            int sum = 0;
+            for (int x = x0; x <= x1; x++) sum += grid[y * gw + x];
+            rowMean[y] = sum / (float) (x1 - x0 + 1);
+        }
+
+        // Cek apakah latar meja di sisi pinggir layar punya kontras beda terhadap kertas
+        float outerDiffMax = 0f;
+        for (int i = 0; i < 2; i++) {
+            outerDiffMax = Math.max(outerDiffMax, Math.abs(colMean[i] - docRef));
+            outerDiffMax = Math.max(outerDiffMax, Math.abs(colMean[gw - 1 - i] - docRef));
+            outerDiffMax = Math.max(outerDiffMax, Math.abs(rowMean[i] - docRef));
+            outerDiffMax = Math.max(outerDiffMax, Math.abs(rowMean[gh - 1 - i] - docRef));
+        }
+        boolean deskContrasts = outerDiffMax >= 26f;
+
+        // Telusuri ke KIRI dari tepi teks x0
+        int foundL = -1;
+        for (int x = x0; x >= 1; x--) {
+            if (Math.abs(colMean[x - 1] - docRef) >= 24f && Math.abs(colMean[x] - colMean[x - 1]) >= 10f) {
+                foundL = x;
+                break;
+            }
+        }
+        // Telusuri ke KANAN dari tepi teks x1
+        int foundR = -1;
+        for (int x = x1; x <= gw - 2; x++) {
+            if (Math.abs(colMean[x + 1] - docRef) >= 24f && Math.abs(colMean[x + 1] - colMean[x]) >= 10f) {
+                foundR = x;
+                break;
+            }
+        }
+        // Telusuri ke ATAS dari tepi teks y0
+        int foundT = -1;
+        for (int y = y0; y >= 1; y--) {
+            if (Math.abs(rowMean[y - 1] - docRef) >= 24f && Math.abs(rowMean[y] - rowMean[y - 1]) >= 10f) {
+                foundT = y;
+                break;
+            }
+        }
+        // Telusuri ke BAWAH dari tepi teks y1
+        int foundB = -1;
+        for (int y = y1; y <= gh - 2; y++) {
+            if (Math.abs(rowMean[y + 1] - docRef) >= 24f && Math.abs(rowMean[y + 1] - rowMean[y]) >= 10f) {
+                foundB = y;
+                break;
+            }
+        }
+
+        pb.found = deskContrasts || foundL >= 0 || foundR >= 0 || foundT >= 0 || foundB >= 0;
+        if (!pb.found) return pb;
+
+        if (foundL >= 0) {
+            pb.left = foundL / (float) gw;
+            pb.cutLeft = pb.left <= 0.03f;
+        } else {
+            pb.left = 0f;
+            pb.cutLeft = deskContrasts && tMinX < 0.16f && Math.abs(colMean[0] - docRef) < 16f;
+        }
+        if (foundR >= 0) {
+            pb.right = (foundR + 1) / (float) gw;
+            pb.cutRight = pb.right >= 0.97f;
+        } else {
+            pb.right = 1f;
+            pb.cutRight = deskContrasts && tMaxX > 0.84f && Math.abs(colMean[gw - 1] - docRef) < 16f;
+        }
+        if (foundT >= 0) {
+            pb.top = foundT / (float) gh;
+            pb.cutTop = pb.top <= 0.03f;
+        } else {
+            pb.top = 0f;
+            pb.cutTop = deskContrasts && tMinY < 0.16f && Math.abs(rowMean[0] - docRef) < 16f;
+        }
+        if (foundB >= 0) {
+            pb.bottom = (foundB + 1) / (float) gh;
+            pb.cutBottom = pb.bottom >= 0.97f;
+        } else {
+            pb.bottom = 1f;
+            pb.cutBottom = deskContrasts && tMaxY > 0.84f && Math.abs(rowMean[gh - 1] - docRef) < 16f;
+        }
+        return pb;
+    }
+
+    private static int[] sampleUprightLumaGrid(ImageProxy image, int rotDeg, int gw, int gh) {
+        int[] grid = new int[gw * gh];
+        try {
+            ImageProxy.PlaneProxy plane = image.getPlanes()[0];
+            ByteBuffer buf = plane.getBuffer();
+            int rw = image.getWidth();
+            int rh = image.getHeight();
+            int rowStride = plane.getRowStride();
+            int pixelStride = plane.getPixelStride();
+            int limit = buf.limit();
+            for (int gy = 0; gy < gh; gy++) {
+                float uy = (gy + 0.5f) / gh;
+                for (int gx = 0; gx < gw; gx++) {
+                    float ux = (gx + 0.5f) / gw;
+                    float rx, ry;
+                    if (rotDeg == 90) {
+                        rx = uy;
+                        ry = 1f - ux;
+                    } else if (rotDeg == 180) {
+                        rx = 1f - ux;
+                        ry = 1f - uy;
+                    } else if (rotDeg == 270) {
+                        rx = 1f - uy;
+                        ry = ux;
+                    } else {
+                        rx = ux;
+                        ry = uy;
+                    }
+                    int px = Math.max(0, Math.min(rw - 1, (int) (rx * rw)));
+                    int py = Math.max(0, Math.min(rh - 1, (int) (ry * rh)));
+                    int idx = py * rowStride + px * pixelStride;
+                    grid[gy * gw + gx] = (idx >= 0 && idx < limit) ? (buf.get(idx) & 0xFF) : 128;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return grid;
+    }
+
+    private static int[] sampleBitmapLumaGrid(Bitmap bmp, int gw, int gh) {
+        int[] grid = new int[gw * gh];
+        try {
+            int bw = bmp.getWidth();
+            int bh = bmp.getHeight();
+            for (int gy = 0; gy < gh; gy++) {
+                int py = Math.max(0, Math.min(bh - 1, (int) (((gy + 0.5f) / gh) * bh)));
+                for (int gx = 0; gx < gw; gx++) {
+                    int px = Math.max(0, Math.min(bw - 1, (int) (((gx + 0.5f) / gw) * bw)));
+                    int c = bmp.getPixel(px, py);
+                    int r = (c >> 16) & 0xFF;
+                    int g = (c >> 8) & 0xFF;
+                    int b = c & 0xFF;
+                    grid[gy * gw + gx] = (r * 77 + g * 150 + b * 29) >> 8;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return grid;
+    }
+
+    /** Menghitung grid ketajaman 4x4 dalam koordinat upright agar ketajaman pinggir dan tengah teks ikut terukur. */
+    private static double[] computeSharpnessGrid4x4(ImageProxy image, int rotDeg) {
+        double[] cells = new double[16];
+        try {
+            ImageProxy.PlaneProxy plane = image.getPlanes()[0];
+            ByteBuffer buf = plane.getBuffer();
+            int rw = image.getWidth();
+            int rh = image.getHeight();
+            int rowStride = plane.getRowStride();
+            int pixelStride = plane.getPixelStride();
+            int limit = buf.limit();
+            int uw = (rotDeg == 90 || rotDeg == 270) ? rh : rw;
+            int uh = (rotDeg == 90 || rotDeg == 270) ? rw : rh;
+            int stepX = Math.max(4, uw / 48);
+            int stepY = Math.max(4, uh / 48);
+            double[] sum = new double[16];
+            int[] cnt = new int[16];
+            for (int uy = 2; uy < uh - 3; uy += stepY) {
+                int cy = Math.min(3, (uy * 4) / Math.max(1, uh));
+                float ny = uy / (float) uh;
+                for (int ux = 2; ux < uw - 3; ux += stepX) {
+                    int cx = Math.min(3, (ux * 4) / Math.max(1, uw));
+                    float nx = ux / (float) uw;
+                    float rx, ry;
+                    if (rotDeg == 90) { rx = ny; ry = 1f - nx; }
+                    else if (rotDeg == 180) { rx = 1f - nx; ry = 1f - ny; }
+                    else if (rotDeg == 270) { rx = 1f - ny; ry = nx; }
+                    else { rx = nx; ry = ny; }
+                    int px = Math.max(2, Math.min(rw - 3, (int) (rx * rw)));
+                    int py = Math.max(2, Math.min(rh - 3, (int) (ry * rh)));
+                    int idx = py * rowStride + px * pixelStride;
+                    int idxR = py * rowStride + (px + 2) * pixelStride;
+                    int idxD = (py + 2) * rowStride + px * pixelStride;
+                    if (idx < 0 || idxR >= limit || idxD >= limit) continue;
+                    int v = buf.get(idx) & 0xFF;
+                    int vr = buf.get(idxR) & 0xFF;
+                    int vd = buf.get(idxD) & 0xFF;
+                    int cell = cy * 4 + cx;
+                    sum[cell] += Math.abs(v - vr) + Math.abs(v - vd);
+                    cnt[cell]++;
+                }
+            }
+            for (int i = 0; i < 16; i++) {
+                cells[i] = cnt[i] > 0 ? (sum[i] / cnt[i]) : 16.0;
+            }
+        } catch (Throwable ignored) {
+            for (int i = 0; i < 16; i++) cells[i] = 16.0;
+        }
+        return cells;
+    }
+
+    private static double[] evaluateSharpnessInBox(double[] grid4x4, float minX, float minY, float maxX, float maxY) {
+        if (grid4x4 == null || grid4x4.length < 16) return new double[]{16.0, 16.0};
+        int c0 = Math.max(0, Math.min(3, (int) Math.floor(minX * 4f)));
+        int c1 = Math.max(c0, Math.min(3, (int) Math.floor(Math.max(minX, maxX - 0.001f) * 4f)));
+        int r0 = Math.max(0, Math.min(3, (int) Math.floor(minY * 4f)));
+        int r1 = Math.max(r0, Math.min(3, (int) Math.floor(Math.max(minY, maxY - 0.001f) * 4f)));
+        double sum = 0.0;
+        double minVal = 999.0;
+        int n = 0;
+        for (int r = r0; r <= r1; r++) {
+            for (int c = c0; c <= c1; c++) {
+                double val = grid4x4[r * 4 + c];
+                sum += val;
+                if (val < minVal) minVal = val;
+                n++;
+            }
+        }
+        if (n == 0) return new double[]{16.0, 16.0};
+        return new double[]{sum / n, minVal};
     }
 
     /** Menghasilkan bunyi jepret kamera mekanis dua tahap (cek-rek) tanpa butuh file eksternal. */
@@ -1674,7 +2160,7 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
                 track.play();
 
                 while (beatLoopRunning) {
-                    if (!beatEnabled || !guidanceActive || !cameraBound || !activityActive || capturingNow) {
+                    if (!beatEnabled || !guidanceActive || guideModalOpen || !cameraBound || !activityActive || capturingNow) {
                         Thread.sleep(90);
                         continue;
                     }
@@ -1707,7 +2193,7 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
                     int targetIntervalMs = Math.round(1120f - (float) Math.pow(score, 1.3) * 1015f);
                     int waitedMs = 44;
                     while (beatLoopRunning && waitedMs < targetIntervalMs) {
-                        if (!beatEnabled || !guidanceActive || capturingNow || !activityActive) break;
+                        if (!beatEnabled || !guidanceActive || guideModalOpen || capturingNow || !activityActive) break;
                         float liveScore = computeEffectiveBeatScore();
                         int liveTarget = Math.round(1120f - (float) Math.pow(liveScore, 1.3) * 1015f);
                         if (waitedMs >= liveTarget) break;
@@ -1840,9 +2326,9 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
     }
 
     private float getDocMargin() {
-        if (precisionMode == PREC_NORMAL) return 0.04f;
-        if (precisionMode == PREC_RELAXED) return 0.025f;
-        return 0.055f;
+        if (precisionMode == PREC_NORMAL) return 0.045f;
+        if (precisionMode == PREC_RELAXED) return 0.03f;
+        return 0.06f;
     }
 
     private float getMaxDocAngleDeg() {
@@ -1861,7 +2347,7 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
         try {
             SurfaceOrientedMeteringPointFactory factory = new SurfaceOrientedMeteringPointFactory(1f, 1f);
             FocusMeteringAction action = new FocusMeteringAction.Builder(factory.createPoint(0.5f, 0.5f))
-                    .setAutoCancelDuration(2, TimeUnit.SECONDS)
+                    .setAutoCancelDuration(4, TimeUnit.SECONDS)
                     .build();
             ListenableFuture<FocusMeteringResult> fut = boundCamera.getCameraControl().startFocusAndMetering(action);
             fut.addListener(() -> {
@@ -1879,40 +2365,140 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
         }
     }
 
-    /** Menghitung ketajaman teks pada bagian tengah frame menggunakan gradien luminance. */
-    private static double computeCenterSharpness(ImageProxy image) {
-        try {
-            ImageProxy.PlaneProxy plane = image.getPlanes()[0];
-            ByteBuffer buf = plane.getBuffer();
-            int w = image.getWidth();
-            int h = image.getHeight();
-            int rowStride = plane.getRowStride();
-            int pixelStride = plane.getPixelStride();
-            int startX = w / 4, endX = (w * 3) / 4;
-            int startY = h / 4, endY = (h * 3) / 4;
-            int stepX = Math.max(4, w / 48);
-            int stepY = Math.max(4, h / 48);
-            long sumGrad = 0L;
-            int count = 0;
-            for (int y = startY; y < endY - 2; y += stepY) {
-                int rowOff = y * rowStride;
-                int nextRowOff = (y + 2) * rowStride;
-                for (int x = startX; x < endX - 2; x += stepX) {
-                    int idx = rowOff + x * pixelStride;
-                    int idxRight = rowOff + (x + 2) * pixelStride;
-                    int idxDown = nextRowOff + x * pixelStride;
-                    if (idxDown >= buf.limit() || idxRight >= buf.limit()) continue;
-                    int v = buf.get(idx) & 0xFF;
-                    int vr = buf.get(idxRight) & 0xFF;
-                    int vd = buf.get(idxDown) & 0xFF;
-                    sumGrad += Math.abs(v - vr) + Math.abs(v - vd);
-                    count++;
+    // =========================================================================
+    // PANDUAN LENGKAP SETIAP MODE (OTOMATIS PERTAMA KALI DIBUKA + TOMBOL PANDUAN)
+    // =========================================================================
+
+    private void maybeShowModeGuideOnFirstOpen() {
+        if (prefs == null || isFinishing()) return;
+        String key = PREF_GUIDE_SEEN_PREFIX + framingMode;
+        if (!prefs.getBoolean(key, false)) {
+            prefs.edit().putBoolean(key, true).apply();
+            mainHandler.postDelayed(() -> {
+                if (!isFinishing() && activityActive) {
+                    showCurrentModeGuideDialog(true);
                 }
-            }
-            return count > 0 ? (sumGrad / (double) count) : 20.0;
-        } catch (Throwable t) {
-            return 20.0;
+            }, 350L);
         }
+    }
+
+    private void showCurrentModeGuideDialog(final boolean isAutoFirstOpen) {
+        if (isFinishing()) return;
+        guideModalOpen = true;
+        steadyStartMs = 0L;
+        final String modeTitle = "Panduan Mode: " + getModeLabel();
+        final String guideText = getModeGuideText(framingMode);
+
+        ScrollView scroll = new ScrollView(this);
+        TextView tv = new TextView(this);
+        tv.setText(guideText);
+        tv.setTextSize(15);
+        tv.setLineSpacing(0f, 1.28f);
+        tv.setTextColor(UiKit.textPrimary(prefs));
+        int p = UiKit.dp(this, 16);
+        tv.setPadding(p, UiKit.dp(this, 10), p, UiKit.dp(this, 10));
+        scroll.addView(tv);
+
+        speakGuide(getModeGuideSpeech(framingMode, isAutoFirstOpen), true);
+
+        AlertDialog dlg = UiKit.dialog(this, prefs)
+                .setTitle(modeTitle)
+                .setView(scroll)
+                .setPositiveButton("Mulai Kamera", (d, w) -> {
+                    if (ttsManager != null) ttsManager.stop();
+                })
+                .setNeutralButton("Bacakan Ulang", null)
+                .create();
+        dlg.setOnDismissListener(d -> {
+            guideModalOpen = false;
+            resetGuidanceState();
+        });
+        dlg.show();
+        Button neutral = dlg.getButton(AlertDialog.BUTTON_NEUTRAL);
+        if (neutral != null) {
+            neutral.setOnClickListener(v -> speakGuide(getModeGuideSpeech(framingMode, false), true));
+        }
+    }
+
+    private String getModeGuideText(int mode) {
+        if (mode == MODE_DOC_FLAT) {
+            return "1. CARA MENARUH KTP, KARTU DISABILITAS, ATAU BUKU:\n"
+                    + "- Taruh kartu atau buku di atas meja yang warnanya kontras (misal meja agak gelap) agar keempat tepi kertas terlihat jelas.\n"
+                    + "- Posisi KTP atau Kartu Disabilitas sebaiknya diletakkan mendatar memanjang ke samping (posisi lanskap, tulisan mengarah normal kiri ke kanan).\n"
+                    + "- Jangan menaruh buku atau kartu terbalik. Kalau terbalik 180 derajat atau melintang 90 derajat, kamera otomatis memberi tahu arah putarannya.\n\n"
+                    + "2. POSISI HP & ARAH MEMANJANG:\n"
+                    + "- Pegang HP dalam keadaan tidur datar sejajar permukaan meja (kamera belakang menghadap lurus ke bawah, layar HP menghadap ke atas).\n"
+                    + "- Untuk KTP memanjang ke samping atau buku terbuka 2 halaman (kiri & kanan), lebih optimal bila HP tidur memanjang ke samping searah lebar buku/kartu. Untuk kertas A4 atau novel 1 halaman berdiri, pegang HP tidur memanjang ke depan-belakang mengikuti tinggi kertas.\n\n"
+                    + "3. TINGGI & JARAK HP (PATOKAN BADAN):\n"
+                    + "- KTP / Kartu Kecil: tahan HP setinggi dagu atau sekitar satu jengkal lebih (20 sampai 28 cm) tepat di atas kartu, agar tulisan kecil tajam tapi seluruh bingkai kartu tetap masuk.\n"
+                    + "- Buku 1 Halaman / Kertas A4: tahan HP setinggi dada atau sekitar sepanjang lengan bawah dari siku (35 sampai 45 cm) di atas kertas.\n"
+                    + "- Buku Terbuka 2 Halaman / Kertas Panjang: angkat HP lebih tinggi, sekitar setinggi wajah atau dagu saat berdiri (50 sampai 65 cm). Jika tulisannya terlalu kecil untuk sekali foto, kamera akan meminta foto bertahap dengan tombol Halaman Berikutnya.\n\n"
+                    + "4. TIPS TAMBAHAN:\n"
+                    + "- Gunakan tombol Lampu di layar jika meja agak redup. Setelah foto selesai, gunakan Halaman Berikutnya untuk menyambung halaman, lalu simpan sebagai PDF berhalaman atau TXT.";
+        }
+        if (mode == MODE_SCREEN_UPRIGHT) {
+            return "1. POSISI HP:\n"
+                    + "- Pegang HP berdiri tegak vertikal (portrait) sejajar langsung menghadap layar laptop atau monitor.\n"
+                    + "- Bila layar laptop sangat lebar, Anda juga boleh memiringkan HP memanjang ke samping asal seluruh tulisan layar masuk utuh.\n\n"
+                    + "2. TINGGI & JARAK HP (PATOKAN BADAN):\n"
+                    + "- Posisikan HP setinggi layar laptop atau setinggi dada/bahu saat Anda duduk tegak.\n"
+                    + "- Jarak ideal sekitar satu lengan ditekuk (35 sampai 55 cm) lurus di tengah depan layar.\n\n"
+                    + "3. TIPS TAMBAHAN:\n"
+                    + "- Hindari pantulan cahaya lampu tepat di tengah kaca monitor. Tunggu sampai bunyi beat cepat dan kunci fokus tajam selesai sebelum kamera memotret otomatis.";
+        }
+        if (mode == MODE_HALF_BODY) {
+            return "1. POSISI HP:\n"
+                    + "- Pegang HP berdiri tegak vertikal (jangan menunduk atau mendongak terlalu miring). Default memakai kamera belakang, bisa ditukar ke kamera depan lewat tombol Kamera.\n\n"
+                    + "2. TINGGI & JARAK HP (PATOKAN BADAN):\n"
+                    + "- Arahkan HP setinggi dada (sejajar bagian tengah dada objek).\n"
+                    + "- Jarak ideal sekitar 1 sampai 1,5 meter (kurang lebih dua langkah kecil dari subjek) agar kepala hingga pinggang dan kedua bahu masuk penuh tanpa terpotong.";
+        }
+        if (mode == MODE_FULL_BODY) {
+            return "1. POSISI HP:\n"
+                    + "- Pegang HP berdiri tegak vertikal dengan kamera belakang mengarah lurus ke subjek.\n\n"
+                    + "2. TINGGI & JARAK HP (PATOKAN BADAN):\n"
+                    + "- Posisikan HP setinggi dada bagian bawah atau pinggang agar ujung rambut sampai ujung kaki proporsional.\n"
+                    + "- Jarak ideal sekitar 2 sampai 3 meter (kurang lebih tiga sampai empat langkah lebar). Mendukung posisi berdiri, duduk, maupun baring.";
+        }
+        return "1. POSISI HP:\n"
+                + "- Pegang HP berdiri tegak vertikal dengan kamera depan mengarah lurus ke wajah.\n\n"
+                + "2. TINGGI & JARAK HP (PATOKAN BADAN):\n"
+                + "- Pegang HP setinggi wajah (sejajar mata atau hidung), jangan terlalu rendah di perut dan jangan terlalu tinggi di atas kepala.\n"
+                + "- Jarak ideal sekitar satu lengan ditekuk (35 sampai 45 cm) agar seluruh wajah dan bagian atas bahu masuk utuh.\n\n"
+                + "3. CATATAN:\n"
+                + "- Mata bebas berkedip atau terpejam, kamera tetap memotret otomatis begitu wajah lurus tengah dan tidak miring.";
+    }
+
+    private String getModeGuideSpeech(int mode, boolean firstTime) {
+        String intro = firstTime ? "Panduan awal mode " + getModeLabel() + ". " : "Panduan mode " + getModeLabel() + ". ";
+        if (mode == MODE_DOC_FLAT) {
+            return intro
+                    + "Taruh KTP atau kartu disabilitas mendatar memanjang ke samping di atas meja yang warnanya kontras. "
+                    + "Pegang HP dalam posisi tidur datar menghadap lurus ke bawah sejajar meja. "
+                    + "Untuk kartu kecil seperti KTP, tahan HP sekitar satu jengkal lebih atau setinggi dagu di atas meja, sekitar 20 sampai 28 sentimeter. "
+                    + "Untuk satu halaman buku atau kertas A4, pegang HP setinggi dada atau sepanjang lengan bawah sekitar 35 sampai 45 sentimeter di atas kertas. "
+                    + "Untuk buku terbuka dua halaman kiri dan kanan, angkat HP setinggi wajah sekitar 50 sampai 65 sentimeter, atau foto bertahap memakai tombol Halaman Berikutnya. "
+                    + "Tekan Mulai Kamera untuk langsung memindai.";
+        }
+        if (mode == MODE_SCREEN_UPRIGHT) {
+            return intro
+                    + "Pegang HP berdiri tegak lurus menghadap layar laptop. "
+                    + "Tinggi HP sejajar layar atau setinggi dada saat duduk, dengan jarak sekitar satu lengan ditekuk, 35 sampai 55 sentimeter di depan tengah layar. "
+                    + "Tekan Mulai Kamera jika sudah siap.";
+        }
+        if (mode == MODE_HALF_BODY) {
+            return intro
+                    + "Pegang HP berdiri tegak setinggi dada, dengan jarak sekitar 1 sampai 1,5 meter atau dua langkah kecil dari subjek, agar kepala sampai pinggang dan kedua bahu terlihat utuh. "
+                    + "Tekan Mulai Kamera untuk melanjutkan.";
+        }
+        if (mode == MODE_FULL_BODY) {
+            return intro
+                    + "Pegang HP berdiri tegak setinggi dada bawah atau pinggang, lalu mundur sekitar 2 sampai 3 meter atau tiga sampai empat langkah lebar agar ujung kepala sampai kaki masuk penuh. "
+                    + "Tekan Mulai Kamera untuk melanjutkan.";
+        }
+        return intro
+                + "Pegang HP berdiri tegak sejajar wajah atau setinggi mata dan hidung, berjarak sekitar satu lengan ditekuk, 35 sampai 45 sentimeter di depan muka. "
+                + "Mata bebas berkedip atau terpejam. Tekan Mulai Kamera untuk langsung memotret.";
     }
 
     private String getPrecisionLabel() {

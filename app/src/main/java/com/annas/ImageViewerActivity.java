@@ -11,6 +11,8 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.ColorMatrix;
+import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.PointF;
@@ -656,13 +658,92 @@ public class ImageViewerActivity extends Activity {
 
     private static String extractOrderedTextFromBitmap(Bitmap bmp, TextRecognizer rec) throws Exception {
         Text visionText = Tasks.await(rec.process(InputImage.fromBitmap(bmp, 0)), 10, TimeUnit.SECONDS);
+        String primary = formatOrderedOcrText(visionText, bmp.getWidth());
+
+        // Jika hasil pass utama masih sedikit (< 40 huruf/angka), coba pass kontras tinggi untuk tinta pudar/redup
+        int primaryAlnum = countAlnum(primary);
+        if (primaryAlnum < 40) {
+            Bitmap boosted = null;
+            try {
+                boosted = Bitmap.createBitmap(bmp.getWidth(), bmp.getHeight(), Bitmap.Config.ARGB_8888);
+                Canvas c = new Canvas(boosted);
+                ColorMatrix cm = new ColorMatrix(new float[]{
+                        1.26f, 0f, 0f, 0f, -26f,
+                        0f, 1.26f, 0f, 0f, -26f,
+                        0f, 0f, 1.26f, 0f, -26f,
+                        0f, 0f, 0f, 1f, 0f
+                });
+                Paint p = new Paint(Paint.FILTER_BITMAP_FLAG);
+                p.setColorFilter(new ColorMatrixColorFilter(cm));
+                c.drawBitmap(bmp, 0f, 0f, p);
+                Text secondVision = Tasks.await(rec.process(InputImage.fromBitmap(boosted, 0)), 10, TimeUnit.SECONDS);
+                String secondText = formatOrderedOcrText(secondVision, boosted.getWidth());
+                if (countAlnum(secondText) > primaryAlnum) {
+                    return secondText;
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                if (boosted != null && !boosted.isRecycled()) boosted.recycle();
+            }
+        }
+        return primary;
+    }
+
+    private static int countAlnum(String s) {
+        if (s == null) return 0;
+        int n = 0;
+        for (int i = 0; i < s.length(); i++) {
+            if (Character.isLetterOrDigit(s.charAt(i))) n++;
+        }
+        return n;
+    }
+
+    private static String formatOrderedOcrText(Text visionText, int imgW) {
         List<Text.Line> allLines = new ArrayList<>();
         if (visionText != null) {
             for (Text.TextBlock block : visionText.getTextBlocks()) {
                 allLines.addAll(block.getLines());
             }
         }
-        Collections.sort(allLines, (a, b) -> {
+        if (allLines.isEmpty()) return "";
+
+        // Cek apakah ini foto buku terbuka 2 halaman (kolom kiri & kanan terpisah oleh celah lipatan tengah)
+        int midX = imgW / 2;
+        int marginBand = Math.max(16, Math.round(imgW * 0.04f));
+        List<Text.Line> leftPage = new ArrayList<>();
+        List<Text.Line> rightPage = new ArrayList<>();
+        int crossingCenter = 0;
+        for (Text.Line line : allLines) {
+            Rect r = line.getBoundingBox();
+            String t = line.getText();
+            if (r == null || t == null || t.trim().isEmpty()) continue;
+            if (r.right <= midX + marginBand && r.centerX() < midX - marginBand / 2) {
+                leftPage.add(line);
+            } else if (r.left >= midX - marginBand && r.centerX() > midX + marginBand / 2) {
+                rightPage.add(line);
+            } else {
+                crossingCenter++;
+            }
+        }
+
+        if (leftPage.size() >= 3 && rightPage.size() >= 3 && crossingCenter <= 1) {
+            sortOcrLinesTopToBottom(leftPage);
+            sortOcrLinesTopToBottom(rightPage);
+            StringBuilder sb = new StringBuilder();
+            appendOcrLines(sb, leftPage);
+            if (sb.length() > 0) sb.append("\n\n--- Halaman Kanan ---\n");
+            appendOcrLines(sb, rightPage);
+            return sb.toString().trim();
+        }
+
+        sortOcrLinesTopToBottom(allLines);
+        StringBuilder sb = new StringBuilder();
+        appendOcrLines(sb, allLines);
+        return sb.toString().trim();
+    }
+
+    private static void sortOcrLinesTopToBottom(List<Text.Line> lines) {
+        Collections.sort(lines, (a, b) -> {
             Rect ra = a.getBoundingBox();
             Rect rb = b.getBoundingBox();
             if (ra == null || rb == null) return 0;
@@ -672,16 +753,16 @@ public class ImageViewerActivity extends Activity {
             }
             return Integer.compare(ra.left, rb.left);
         });
+    }
 
-        StringBuilder sb = new StringBuilder();
-        for (Text.Line line : allLines) {
+    private static void appendOcrLines(StringBuilder sb, List<Text.Line> lines) {
+        for (Text.Line line : lines) {
             String t = line.getText();
             if (t != null && !t.trim().isEmpty()) {
-                if (sb.length() > 0) sb.append('\n');
+                if (sb.length() > 0 && sb.charAt(sb.length() - 1) != '\n') sb.append('\n');
                 sb.append(t.trim());
             }
         }
-        return sb.toString().trim();
     }
 
     /** Membuka / membaca seluruh tulisan pada gambar secara langsung di tempat (Offline OCR + TTS Kamera). */

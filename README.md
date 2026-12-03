@@ -1,6 +1,6 @@
 # Smart Tools and Typing AI by Anas (`Keyboard AI by Anas`)
 
-**Versi Terbaru:** v37.0  
+**Versi Terbaru:** v38.0  
 **Developer:** Anugerah Anas  
 **Nama Layanan Keyboard & Aksesibilitas:** `Keyboard AI by Anas`  
 **Nama Aplikasi (Launcher & Suite Alat Cerdas):** `Smart Tools and Typing AI by Anas`
@@ -9,7 +9,10 @@ Aplikasi all-in-one Android yang menggabungkan **Keyboard AI & Braille Aksesibel
 
 ---
 
-## Pembaruan Utama v36.0 – v37.0
+## Pembaruan Utama v36.0 – v38.0
+- **Perombakan Besar Kamera Scanner & Panduan Semua Mode (v38.0)**:
+  - **100% Utuh Anti-Potong & Anti-Kosong (`UseCaseGroup` + `ViewPort` 4:3 + Detektor Tepi Fisik Kertas)**: Menyatukan bidang pandang `Preview`, `ImageAnalysis` (`1600x1200`), dan `ImageCapture` lewat `UseCaseGroup` 4:3; menggabungkan OCR dengan **detektor batas fisik kertas/kartu** dan ketajaman 4x4 di seluruh zona teks; mengganti crop berbasis teks berbahaya menjadi **Safe Boundary-Aware Crop + Boost Kontras Dokumen** + **Post-Capture Verification Gate** (otomatis menolak & membidik ulang jika hasil jepretan kosong atau drop teks akibat getaran); plus pemisah pembacaan **2 halaman buku (kiri dulu baru kanan)** dan pass kontras ekstra di `ImageViewerActivity`.
+  - **Tombol & Panduan Awal Otomatis Semua Mode**: Tombol **Panduan** di header (dan otomatis terbuka saat pertama kali memakai setiap mode) yang menjelaskan lengkap posisi KTP/buku (mendatar landscape vs berdiri portrait), posisi HP (datar/tegak), serta patokan jarak/tinggi fisik tubuh (*setinggi dagu 20–28 cm*, *setinggi dada/lengan bawah 35–45 cm*, *setinggi wajah 50–65 cm*, hingga *2–3 meter seluruh badan*).
 - **Scanner Dokumen, KTP, Buku 2-Halaman & Layar Laptop HD + Multi-Halaman PDF/TXT (v37.0)**: Resolusi analisis HD (`1440x1080`) + tombol **Lampu Senter** + kunci fokus makro otomatis (`FocusMeteringResult`) agar kartu kecil seperti KTP / Kartu Disabilitas maupun novel ratusan baris terbaca super tajam; deteksi penuh orientasi **terbalik 180 derajat** & melintang 90 derajat; deteksi **2 halaman buku (kiri & kanan)** sekaligus penjagaan 4 sisi bingkai agar 0 huruf tertinggal; serta tombol **Halaman Berikutnya** dengan ekspor **PDF Berhalaman**, **TXT Gabungan Semua Halaman**, atau **JPG**.
 - **Mode Scan Dokumen/Buku/KTP & Layar Laptop Super Akurat + Simpan Beri Nama & Baca Teks Langsung (v36.9)**: Menambah 2 mode baru di Kamera Tunanetra berbasis `ML Kit Text Recognition` real-time, sensor datar/tegak, deteksi 4 tepi tulisan tanpa satu huruf pun terpotong, detektor ketajaman anti-blur + auto-focus tengah, serta auto-crop aman ke bingkai kertas/layar. Hasil jepret kini masuk ke Pratinjau Sementara (bisa langsung Deskripsi AI, Baca Teks Offline + suara TTS di tempat, atau Bagikan ke WhatsApp tanpa wajib menyimpan), plus tombol **Simpan** dengan kotak ketik nama berkas custom (*Foto Kakak*, *Foto KTP*, *Foto Buku*, dll).
 - **Penyempurnaan Kamera Selfie Tunanetra: Bebas Syarat Kedip Mata & Sonar Beat Futuristik Lebih Halus (v36.8)**: Menghapus kewajiban mata harus terbuka/tidak berkedip di Kamera dan Selfie Tunanetra (kini aman memotret meski mata tertutup, berkedip, memakai kacamata hitam, atau kondisi mata alami tanpa menurunkan ketelitian kelurusan HP, kepala, maupun jarak), serta memperbarui Sonar Beat menjadi harmoni kristal lembut bernuansa modern (lambat santai saat belum pas -> detak kristal cepat bernada harmonis saat lurus 100%).

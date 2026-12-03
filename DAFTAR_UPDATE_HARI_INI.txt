@@ -1,7 +1,19 @@
-SMART TOOLS AND TYPING AI BY ANAS — DAFTAR UPDATE v37.0
+SMART TOOLS AND TYPING AI BY ANAS — DAFTAR UPDATE v38.0
 (Layanan Keyboard dan Aksesibilitas: Keyboard AI by Anas)
 
-Pembaruan dan Perbaikan v37.0:
+Pembaruan dan Perbaikan v38.0:
+
+1. PEROMBAKAN BESAR KAMERA SCANNER ANTI-TERPOTONG & ANTI-FOTO KOSONG:
+   - Sinkronisasi penuh jangkauan Preview, ImageAnalysis (1600x1200 4:3), dan ImageCapture lewat UseCaseGroup dan ViewPort agar bingkai yang dibidik 100 persen identik dengan hasil foto akhir.
+   - Penambahan Detektor Tepi Fisik Kertas/Kartu/Buku (di luar blok teks OCR) + saringan anti-halusinasi kain/meja + pemeriksaan ketajaman di 16 zona halaman + kestabilan minimal 2 frame berturut-turut sebelum menjepret.
+   - Penggantian pemotongan berbahaya menjadi Safe Boundary-Aware Crop (tidak pernah menggunting area pinggir teks/tepi kertas) disertai peningkatan kontras dokumen halus serta Post-Capture Verification Gate yang otomatis membidik ulang apabila foto JPEG final ternyata kosong atau buram.
+   - Pembacaan Teks (OCR) kini otomatis mengenali buku terbuka 2 halaman dan membacakan halaman kiri hingga tuntas terlebih dahulu sebelum berpindah ke halaman kanan, disertai pass kontras tinggi cadangan untuk tinta redup.
+
+2. TOMBOL PANDUAN & PANDUAN AWAL LENGKAP DI SEMUA MODE KAMERA:
+   - Menambahkan tombol Panduan di bagian atas semua mode kamera serta dialog panduan otomatis ber-TTS saat pertama kali membuka tiap mode.
+   - Menjelaskan secara lengkap cara meletakkan KTP/Kartu Disabilitas/Buku (posisi mendatar landscape vs potret), cara memegang HP (tidur datar vs tegak), hingga patokan tinggi & jarak fisik tubuh (setinggi dagu 20-28 cm, setinggi dada 35-45 cm atau 1-1,5 m, setinggi wajah 50-65 cm, dan jarak 2-3 m untuk seluruh badan).
+
+3. PEMBARUAN RILIS v37.0 (TERMASUK DI DALAMNYA):
 
 1. PEMINDAI DOKUMEN, BUKU 2 HALAMAN, KTP/KARTU DISABILITAS, DAN LAYAR LAPTOP RESOLUSI HD:
    - Resolusi analisis kamera ditingkatkan ke HD (1440x1080) khusus untuk mode Dokumen, KTP, dan Layar Laptop, ditambah kunci auto-focus makro sejati serta tombol Lampu Senter agar teks kecil pada kartu atau puluhan hingga ratusan baris pada buku dan layar laptop tampil tajam sempurna.
