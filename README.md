@@ -1,6 +1,6 @@
 # Smart Tools and Typing AI by Anas (`Keyboard AI by Anas`)
 
-**Versi Terbaru:** v36.8  
+**Versi Terbaru:** v36.9  
 **Developer:** Anugerah Anas  
 **Nama Layanan Keyboard & Aksesibilitas:** `Keyboard AI by Anas`  
 **Nama Aplikasi (Launcher & Suite Alat Cerdas):** `Smart Tools and Typing AI by Anas`
@@ -9,7 +9,8 @@ Aplikasi all-in-one Android yang menggabungkan **Keyboard AI & Braille Aksesibel
 
 ---
 
-## Pembaruan Utama v36.0 – v36.8
+## Pembaruan Utama v36.0 – v36.9
+- **Mode Scan Dokumen/Buku/KTP & Layar Laptop Super Akurat + Simpan Beri Nama & Baca Teks Langsung (v36.9)**: Menambah 2 mode baru di Kamera Tunanetra berbasis `ML Kit Text Recognition` real-time, sensor datar/tegak, deteksi 4 tepi tulisan tanpa satu huruf pun terpotong, detektor ketajaman anti-blur + auto-focus tengah, serta auto-crop aman ke bingkai kertas/layar. Hasil jepret kini masuk ke Pratinjau Sementara (bisa langsung Deskripsi AI, Baca Teks Offline + suara TTS di tempat, atau Bagikan ke WhatsApp tanpa wajib menyimpan), plus tombol **Simpan** dengan kotak ketik nama berkas custom (*Foto Kakak*, *Foto KTP*, *Foto Buku*, dll).
 - **Penyempurnaan Kamera Selfie Tunanetra: Bebas Syarat Kedip Mata & Sonar Beat Futuristik Lebih Halus (v36.8)**: Menghapus kewajiban mata harus terbuka/tidak berkedip di Kamera dan Selfie Tunanetra (kini aman memotret meski mata tertutup, berkedip, memakai kacamata hitam, atau kondisi mata alami tanpa menurunkan ketelitian kelurusan HP, kepala, maupun jarak), serta memperbarui Sonar Beat menjadi harmoni kristal lembut bernuansa modern (lambat santai saat belum pas -> detak kristal cepat bernada harmonis saat lurus 100%).
 - **Kamera & Selfie Tunanetra Presisi Tinggi + Sonar Beat + File Manager Pro All-in-One (v36.7)**:
   - **Kamera dan Selfie Tunanetra (Mode Premium)**: Panduan suara real-time yang menghormati kecepatan TTS pengguna (mulai 15% hingga cepat tanpa memotong kalimat), Sonar Beat akustik (lambat saat belum pas/miring, makin cepat & bernada tinggi saat makin lurus hingga jepret otomatis dengan efek suara kamera mekanis), dukungan Selfie Wajah, Setengah Badan, dan Seluruh Badan (berdiri, duduk, hingga baring/tidur), pilihan kamera depan & belakang, 3 tingkat ketelitian (`Super Ketat` ~90–95%+, `Normal`, `Santai`), serta Setup TTS mandiri terpisah dari TTS Braille.

@@ -11,8 +11,8 @@ android {
         applicationId "com.annas"
         minSdk 24
         targetSdk 35
-        versionCode 3680
-        versionName "36.8"
+        versionCode 3690
+        versionName "36.9"
         ndk {
             abiFilters 'arm64-v8a', 'armeabi-v7a'
         }
@@ -99,11 +99,12 @@ dependencies {
     implementation 'com.github.junrar:junrar:7.5.5'
     implementation 'org.apache.commons:commons-compress:1.27.1'
     implementation 'org.tukaani:xz:1.10'
-    // CameraX & Google ML Kit Offline (Face & Pose Detection) untuk Kamera Selfie & Foto Tunanetra Presisi
+    // CameraX & Google ML Kit Offline (Face, Pose, & Text Recognition) untuk Kamera Tunanetra Presisi
     implementation 'androidx.camera:camera-core:1.4.1'
     implementation 'androidx.camera:camera-camera2:1.4.1'
     implementation 'androidx.camera:camera-lifecycle:1.4.1'
     implementation 'androidx.camera:camera-view:1.4.1'
     implementation 'com.google.mlkit:face-detection:16.1.7'
     implementation 'com.google.mlkit:pose-detection:18.0.0-beta5'
+    implementation 'com.google.mlkit:text-recognition:16.0.1'
 }

@@ -934,7 +934,7 @@ public class MainActivity extends Activity {
                 }));
 
         box.addView(UiKit.makeMenuButton(this, "Kamera dan Selfie Tunanetra" + lock,
-                "Foto otomatis lurus presisi tinggi dengan Sonar Beat (Selfie Wajah, Setengah Badan, Seluruh Badan Berdiri/Duduk/Tidur), kamera depan/belakang & panduan suara TTS khusus",
+                "Foto presisi otomatis lurus dengan Sonar Beat (Selfie Wajah, Setengah/Seluruh Badan, Dokumen/KTP Datar, Layar Laptop), baca teks langsung & simpan beri nama",
                 UiKit.ACCENT_OFFICE, prefs, v -> {
                     if (requirePremiumForAi("Kamera dan Selfie Tunanetra")) {
                         startActivity(new Intent(MainActivity.this, GuidedCameraActivity.class));

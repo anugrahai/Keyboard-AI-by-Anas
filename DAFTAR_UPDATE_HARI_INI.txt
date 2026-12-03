@@ -1,7 +1,19 @@
-SMART TOOLS AND TYPING AI BY ANAS — DAFTAR UPDATE v36.8
+SMART TOOLS AND TYPING AI BY ANAS — DAFTAR UPDATE v36.9
 (Layanan Keyboard dan Aksesibilitas: Keyboard AI by Anas)
 
-Pembaruan dan Perbaikan v36.8:
+Pembaruan dan Perbaikan v36.9:
+
+1. MODE BARU KAMERA: FOTO DOKUMEN, BUKU, KTP (DATAR) DAN LAYAR LAPTOP (TEGAK):
+   - Penambahan dua mode baru di Kamera dan Selfie Tunanetra: Foto Dokumen / Buku / KTP (posisi HP datar sejajar meja menghadap ke bawah) serta Foto Layar Laptop / Monitor (posisi HP tegak sejajar layar).
+   - Dilengkapi pelacakan batas seluruh baris tulisan secara real-time: kamera menolak memotret apabila ada satu huruf atau tepi tulisan yang mepet/terpotong di pinggir kiri, kanan, atas, maupun bawah, dan langsung memandu arah geser, angkat, turun, atau putar kertas/HP hingga seluruh tulisan masuk penuh dengan jarak huruf yang tajam terbaca.
+   - Dilengkapi auto-focus tengah dan detektor ketajaman anti-blur (tahan diam sebentar saat mengunci fokus tajam) serta pemotongan tepi cerdas aman (auto-crop ke bingkai kertas atau layar tanpa menyentuh area tulisan).
+
+2. PRATINJAU KAMERA TANPA WAJIB SIMPAN, TOMBOL SIMPAN BERI NAMA, DAN BACA TEKS LANGSUNG DI TEMPAT:
+   - Setiap foto hasil jepretan kamera kini dibuka sebagai pratinjau sementara terlebih dahulu (belum otomatis disimpan permanen ke galeri). Anda tetap bisa langsung menanyakan ke Deskripsi AI, Membaca Teks, atau Membagikan foto ke WhatsApp tanpa memenuhi galeri.
+   - Tersedia tombol Simpan baru: saat ditekan muncul kotak ketik untuk menulis nama berkas foto secara bebas (misalnya Foto Kakak, Foto KTP, atau Foto Buku) sebelum disimpan permanen ke folder Kamera Tunanetra dan Galeri.
+   - Tombol Baca Teks di Penampil Gambar kini memindai dan menampilkan seluruh tulisan secara langsung di tempat (offline OCR cepat), lengkap dengan tombol Bacakan (TTS), Salin, Simpan TXT, serta buka di Word Pro.
+
+3. PEMBARUAN RILIS v36.8 (TERMASUK DI DALAMNYA):
 
 1. PENYEMPURNAAN KAMERA DAN SELFIE TUNANETRA (KHUSUS MODE PREMIUM):
    - Syarat mata terbuka atau tidak berkedip kini dihapus sepenuhnya: sekarang kamera tetap memotret otomatis begitu posisi wajah, kepala, badan, jarak, dan kemiringan HP sudah lurus sempurna — meskipun pengguna sedang berkedip, mata tertutup alami, atau memakai kacamata hitam, tanpa menurunkan ketelitian kelurusan sedikit pun.
