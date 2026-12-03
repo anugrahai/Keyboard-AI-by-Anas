@@ -1,7 +1,17 @@
-SMART TOOLS AND TYPING AI BY ANAS — DAFTAR UPDATE v36.9
+SMART TOOLS AND TYPING AI BY ANAS — DAFTAR UPDATE v37.0
 (Layanan Keyboard dan Aksesibilitas: Keyboard AI by Anas)
 
-Pembaruan dan Perbaikan v36.9:
+Pembaruan dan Perbaikan v37.0:
+
+1. PEMINDAI DOKUMEN, BUKU 2 HALAMAN, KTP/KARTU DISABILITAS, DAN LAYAR LAPTOP RESOLUSI HD:
+   - Resolusi analisis kamera ditingkatkan ke HD (1440x1080) khusus untuk mode Dokumen, KTP, dan Layar Laptop, ditambah kunci auto-focus makro sejati serta tombol Lampu Senter agar teks kecil pada kartu atau puluhan hingga ratusan baris pada buku dan layar laptop tampil tajam sempurna.
+   - Deteksi orientasi 360 derajat penuh: kamera langsung memberitahu bila buku atau kartu terbalik 180 derajat maupun melintang 90 derajat, serta mendeteksi dua halaman buku yang terbuka (sisi kiri dan sisi kanan) sambil memastikan seluruh celah tepi kiri, kanan, depan/atas, belakang/bawah, dan ukuran huruf aman tanpa terpotong.
+
+2. SCAN MULTI-HALAMAN (HALAMAN BERIKUTNYA) DAN EKSPOR PDF BERHALAMAN / TXT / JPG:
+   - Pada pratinjau hasil kamera kini tersedia tombol Halaman Berikutnya untuk langsung memotret halaman ke-2, ke-3, dan seterusnya dalam satu rangkaian dokumen atau buku.
+   - Saat tombol Simpan ditekan, masukkan nama berkas lalu pilih simpan sebagai PDF Berhalaman (bisa langsung dibuka di Pembaca PDF atau dibagikan), Gabungan TXT semua halaman lengkap dengan penanda Halaman 1, Halaman 2, atau simpan sebagai JPG ke Galeri.
+
+3. PEMBARUAN RILIS v36.9 (TERMASUK DI DALAMNYA):
 
 1. MODE BARU KAMERA: FOTO DOKUMEN, BUKU, KTP (DATAR) DAN LAYAR LAPTOP (TEGAK):
    - Penambahan dua mode baru di Kamera dan Selfie Tunanetra: Foto Dokumen / Buku / KTP (posisi HP datar sejajar meja menghadap ke bawah) serta Foto Layar Laptop / Monitor (posisi HP tegak sejajar layar).

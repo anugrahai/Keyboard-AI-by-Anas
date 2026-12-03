@@ -1,6 +1,6 @@
 # Smart Tools and Typing AI by Anas (`Keyboard AI by Anas`)
 
-**Versi Terbaru:** v36.9  
+**Versi Terbaru:** v37.0  
 **Developer:** Anugerah Anas  
 **Nama Layanan Keyboard & Aksesibilitas:** `Keyboard AI by Anas`  
 **Nama Aplikasi (Launcher & Suite Alat Cerdas):** `Smart Tools and Typing AI by Anas`
@@ -9,7 +9,8 @@ Aplikasi all-in-one Android yang menggabungkan **Keyboard AI & Braille Aksesibel
 
 ---
 
-## Pembaruan Utama v36.0 – v36.9
+## Pembaruan Utama v36.0 – v37.0
+- **Scanner Dokumen, KTP, Buku 2-Halaman & Layar Laptop HD + Multi-Halaman PDF/TXT (v37.0)**: Resolusi analisis HD (`1440x1080`) + tombol **Lampu Senter** + kunci fokus makro otomatis (`FocusMeteringResult`) agar kartu kecil seperti KTP / Kartu Disabilitas maupun novel ratusan baris terbaca super tajam; deteksi penuh orientasi **terbalik 180 derajat** & melintang 90 derajat; deteksi **2 halaman buku (kiri & kanan)** sekaligus penjagaan 4 sisi bingkai agar 0 huruf tertinggal; serta tombol **Halaman Berikutnya** dengan ekspor **PDF Berhalaman**, **TXT Gabungan Semua Halaman**, atau **JPG**.
 - **Mode Scan Dokumen/Buku/KTP & Layar Laptop Super Akurat + Simpan Beri Nama & Baca Teks Langsung (v36.9)**: Menambah 2 mode baru di Kamera Tunanetra berbasis `ML Kit Text Recognition` real-time, sensor datar/tegak, deteksi 4 tepi tulisan tanpa satu huruf pun terpotong, detektor ketajaman anti-blur + auto-focus tengah, serta auto-crop aman ke bingkai kertas/layar. Hasil jepret kini masuk ke Pratinjau Sementara (bisa langsung Deskripsi AI, Baca Teks Offline + suara TTS di tempat, atau Bagikan ke WhatsApp tanpa wajib menyimpan), plus tombol **Simpan** dengan kotak ketik nama berkas custom (*Foto Kakak*, *Foto KTP*, *Foto Buku*, dll).
 - **Penyempurnaan Kamera Selfie Tunanetra: Bebas Syarat Kedip Mata & Sonar Beat Futuristik Lebih Halus (v36.8)**: Menghapus kewajiban mata harus terbuka/tidak berkedip di Kamera dan Selfie Tunanetra (kini aman memotret meski mata tertutup, berkedip, memakai kacamata hitam, atau kondisi mata alami tanpa menurunkan ketelitian kelurusan HP, kepala, maupun jarak), serta memperbarui Sonar Beat menjadi harmoni kristal lembut bernuansa modern (lambat santai saat belum pas -> detak kristal cepat bernada harmonis saat lurus 100%).
 - **Kamera & Selfie Tunanetra Presisi Tinggi + Sonar Beat + File Manager Pro All-in-One (v36.7)**:

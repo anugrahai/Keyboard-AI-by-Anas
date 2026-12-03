@@ -27,6 +27,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Size;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
@@ -39,12 +40,16 @@ import androidx.annotation.NonNull;
 import androidx.camera.core.Camera;
 import androidx.camera.core.CameraSelector;
 import androidx.camera.core.FocusMeteringAction;
+import androidx.camera.core.FocusMeteringResult;
 import androidx.camera.core.ImageAnalysis;
 import androidx.camera.core.ImageCapture;
 import androidx.camera.core.ImageCaptureException;
 import androidx.camera.core.ImageProxy;
 import androidx.camera.core.Preview;
 import androidx.camera.core.SurfaceOrientedMeteringPointFactory;
+import androidx.camera.core.resolutionselector.AspectRatioStrategy;
+import androidx.camera.core.resolutionselector.ResolutionSelector;
+import androidx.camera.core.resolutionselector.ResolutionStrategy;
 import androidx.camera.lifecycle.ProcessCameraProvider;
 import androidx.camera.view.PreviewView;
 import androidx.lifecycle.Lifecycle;
@@ -100,6 +105,7 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
     private static final int PREC_RELAXED = 2; // ±9.0 deg
 
     private static final int REQ_CAM_PERM = 9201;
+    private static final int REQ_VIEWER_RESULT = 9202;
 
     private final LifecycleRegistry lifecycleRegistry = new LifecycleRegistry(this);
     private SharedPreferences prefs;
@@ -115,7 +121,7 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
 
     private PreviewView previewView;
     private TextView tvGuidance, tvSubInfo;
-    private Button btnMode, btnCamSwitch, btnPrecision, btnToggleGuide, btnBeat, btnCaptureNow;
+    private Button btnMode, btnCamSwitch, btnTorch, btnPrecision, btnToggleGuide, btnBeat, btnCaptureNow;
 
     private ProcessCameraProvider cameraProvider;
     private Camera boundCamera;
@@ -126,10 +132,14 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
     private final ExecutorService analysisExec = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private long lastFocusTriggerMs = 0L;
+    private volatile boolean focusInFlight = false;
+    private volatile boolean focusLockedOk = false;
+    private int focusWaitAttempts = 0;
 
     private int framingMode = MODE_SELFIE_FACE;
     private int precisionMode = PREC_STRICT;
     private boolean useFrontCamera = true;
+    private boolean torchOn = false;
     private volatile boolean guidanceActive = true;
     private volatile boolean beatEnabled = true;
     private volatile boolean cameraBound = false;
@@ -201,6 +211,7 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
         poseDetector = PoseDetection.getClient(poseOpts);
 
         textRecognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
+        ImageViewerActivity.clearScanSession(this);
 
         buildUi();
         checkSetupAndPermissions();
@@ -235,6 +246,25 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
         lastTrackedCx = -1f;
         lastTrackedPosKey = "";
         currentVisualScore = 0f;
+        focusWaitAttempts = 0;
+        focusLockedOk = false;
+        focusInFlight = false;
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_VIEWER_RESULT) {
+            capturingNow = false;
+            resetGuidanceState();
+            if (resultCode == ImageViewerActivity.RESULT_ADD_NEXT_PAGE) {
+                int nextNum = ImageViewerActivity.getScanSessionCount() + 1;
+                speakGuide("Siap memotret halaman " + nextNum + ". Arahkan kamera ke halaman berikutnya.", true);
+            } else {
+                int cnt = ImageViewerActivity.getScanSessionCount();
+                if (cnt == 0) updateButtonsUi();
+            }
+        }
     }
 
     @Override
@@ -258,6 +288,7 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
         super.onDestroy();
         activityActive = false;
         stopBeatEngine();
+        ImageViewerActivity.clearScanSession(this);
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY);
         if (cameraProvider != null) {
             try { cameraProvider.unbindAll(); } catch (Throwable ignored) {}
@@ -343,7 +374,8 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
         row1.setPadding(0, 0, 0, UiKit.dp(this, 6));
         btnMode = UiKit.makePillButton(this, "Mode: " + getModeLabel(), UiKit.ACCENT_KB, Color.WHITE, v -> showModeChooser());
         btnCamSwitch = UiKit.makePillButton(this, "Kamera: Depan", UiKit.surfaceAlt(prefs), UiKit.textPrimary(prefs), v -> toggleCameraLens());
-        addRowButtons(row1, btnMode, btnCamSwitch);
+        btnTorch = UiKit.makePillButton(this, "Lampu: Mati", UiKit.surfaceAlt(prefs), UiKit.textPrimary(prefs), v -> toggleTorch());
+        addRowButtons(row1, btnMode, btnCamSwitch, btnTorch);
         controls.addView(row1);
 
         LinearLayout row2 = new LinearLayout(this);
@@ -470,12 +502,28 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
                     .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
                     .build();
 
-            ImageAnalysis analysis = new ImageAnalysis.Builder()
-                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                    .build();
+            ImageAnalysis.Builder analysisBuilder = new ImageAnalysis.Builder()
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST);
+            if (isTextScanMode()) {
+                // Gunakan resolusi tinggi untuk mode Dokumen / KTP / Buku / Layar agar huruf kecil terbaca tajam
+                ResolutionSelector resSel = new ResolutionSelector.Builder()
+                        .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                        .setResolutionStrategy(new ResolutionStrategy(
+                                new Size(1440, 1080),
+                                ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER))
+                        .build();
+                analysisBuilder.setResolutionSelector(resSel);
+            }
+            ImageAnalysis analysis = analysisBuilder.build();
             analysis.setAnalyzer(analysisExec, this::analyzeFrame);
 
             boundCamera = cameraProvider.bindToLifecycle(this, selector, preview, imageCapture, analysis);
+            if (useFrontCamera) torchOn = false;
+            try {
+                if (boundCamera != null && boundCamera.getCameraInfo().hasFlashUnit()) {
+                    boundCamera.getCameraControl().enableTorch(torchOn && !useFrontCamera);
+                }
+            } catch (Throwable ignored) {}
             cameraBound = true;
             updateButtonsUi();
         } catch (Throwable t) {
@@ -1057,7 +1105,7 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
             currentVisualScore = isFlatMode ? (smoothAz > 0f && phonePitchFlatness >= 58f ? 0.14f : 0.04f) : 0.05f;
             steadyStartMs = 0L;
             String hint = isFlatMode
-                    ? "Belum ada tulisan terbaca nih, arahkan kamera datar di atas kertas atau KTP"
+                    ? "Belum ada tulisan terbaca nih, arahkan kamera datar di atas kertas, buku, atau KTP"
                     : "Belum ada tulisan terbaca, arahkan kamera tegak menghadap layar laptop";
             updateGuidance("NO_TEXT", hint, "Menunggu tulisan terlihat di bingkai", false);
             triggerCenterAutoFocus(false);
@@ -1067,9 +1115,12 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
         float minX = 1f, minY = 1f, maxX = 0f, maxY = 0f;
         int lineCount = 0;
         int totalChars = 0;
+        int leftPageLines = 0;
+        int rightPageLines = 0;
         double sumLineH = 0.0;
-        double sumSkewDeg = 0.0;
-        int skewCount = 0;
+        double sumSin = 0.0;
+        double sumCos = 0.0;
+        int angleCount = 0;
 
         for (Text.TextBlock blk : blocks) {
             for (Text.Line line : blk.getLines()) {
@@ -1082,23 +1133,25 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
                 float ny1 = r.top / (float) Math.max(1, h);
                 float nx2 = r.right / (float) Math.max(1, w);
                 float ny2 = r.bottom / (float) Math.max(1, h);
+                float ncx = (nx1 + nx2) * 0.5f;
+                if (ncx < 0.45f) leftPageLines++;
+                else if (ncx > 0.55f) rightPageLines++;
                 if (nx1 < minX) minX = nx1;
                 if (ny1 < minY) minY = ny1;
                 if (nx2 > maxX) maxX = nx2;
                 if (ny2 > maxY) maxY = ny2;
                 sumLineH += (r.height() / (double) Math.max(1, h));
 
+                // Hitung sudut arah penuh [-180 .. +180] memakai mean sirkular agar buku terbalik 180 derajat langsung ketahuan!
                 Point[] pts = line.getCornerPoints();
                 if (pts != null && pts.length >= 2) {
                     double dx = pts[1].x - pts[0].x;
                     double dy = pts[1].y - pts[0].y;
-                    if (Math.hypot(dx, dy) >= 24.0) {
-                        double deg = Math.toDegrees(Math.atan2(dy, dx));
-                        // Normalisasi ke rentang [-45, 45] agar kertas potret/lanskap tetap terukur kemiringannya
-                        while (deg > 45.0) deg -= 90.0;
-                        while (deg < -45.0) deg += 90.0;
-                        sumSkewDeg += deg;
-                        skewCount++;
+                    if (Math.hypot(dx, dy) >= 20.0) {
+                        double rad = Math.atan2(dy, dx);
+                        sumSin += Math.sin(rad);
+                        sumCos += Math.cos(rad);
+                        angleCount++;
                     }
                 }
             }
@@ -1107,81 +1160,112 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
         if (lineCount == 0 || totalChars < 3) {
             currentVisualScore = 0.08f;
             steadyStartMs = 0L;
-            updateGuidance("NO_TEXT", isFlatMode ? "Arahkan kamera lebih jelas ke permukaan tulisan kertas atau KTP" : "Arahkan kamera ke tulisan di layar laptop", "Tulisan masih terlalu sedikit", false);
+            updateGuidance("NO_TEXT", isFlatMode ? "Arahkan kamera lebih jelas ke permukaan tulisan kertas atau kartu" : "Arahkan kamera ke tulisan di layar laptop", "Tulisan masih terlalu sedikit", false);
             return;
         }
 
         float margin = getDocMargin();
         float maxAngle = getMaxDocAngleDeg();
         float avgLineH = (float) (sumLineH / lineCount);
-        float avgSkew = skewCount > 0 ? (float) (sumSkewDeg / skewCount) : 0f;
+        float fullAngleDeg = angleCount > 0 ? (float) Math.toDegrees(Math.atan2(sumSin, sumCos)) : 0f;
+        float spanW = Math.max(0f, maxX - minX);
+        float spanH = Math.max(0f, maxY - minY);
+        boolean twoPageSpread = isFlatMode && leftPageLines >= 2 && rightPageLines >= 2 && spanW > 0.58f;
 
         boolean cutL = minX < margin;
         boolean cutR = maxX > (1f - margin);
         boolean cutT = minY < margin;
         boolean cutB = maxY > (1f - margin);
 
-        // Hitung skor kelurusan & margin kontinu (0.16 .. 0.96) untuk Sonar Beat harmonis!
+        // Skor kelurusan, orientasi & margin kontinu (0.14 .. 0.96)
         float marginPen = 0f;
         if (cutL) marginPen += (margin - minX) / margin;
         if (cutR) marginPen += (maxX - (1f - margin)) / margin;
         if (cutT) marginPen += (margin - minY) / margin;
         if (cutB) marginPen += (maxY - (1f - margin)) / margin;
         float marginScore = Math.max(0f, 1f - Math.min(1f, marginPen * 0.45f));
-        float spanW = Math.max(0f, maxX - minX);
-        float spanH = Math.max(0f, maxY - minY);
-        float sizeScore = (avgLineH < 0.0115f && spanW < 0.45f && spanH < 0.45f)
-                ? Math.max(0.2f, avgLineH / 0.0115f)
-                : 1.0f;
-        float skewScore = Math.max(0f, 1f - Math.abs(avgSkew) / (maxAngle * 2.5f));
-        currentVisualScore = Math.max(0.18f, Math.min(0.96f,
-                marginScore * 0.48f + sizeScore * 0.24f + skewScore * 0.28f));
+        boolean textTooSmall = (avgLineH < 0.011f && spanW < 0.52f && spanH < 0.45f);
+        float sizeScore = textTooSmall ? Math.max(0.2f, avgLineH / 0.011f) : 1.0f;
+        float orientScore = Math.max(0f, 1f - Math.abs(fullAngleDeg) / 90f);
+        currentVisualScore = Math.max(0.14f, Math.min(0.96f,
+                marginScore * 0.44f + sizeScore * 0.22f + orientScore * 0.34f));
+
+        String spreadNote = twoPageSpread
+                ? ("2 halaman buku (" + leftPageLines + " kiri, " + rightPageLines + " kanan, " + lineCount + " baris)")
+                : (lineCount + " baris terdeteksi");
+
+        // 0. Cek apakah buku / kertas / kartu TERBALIK 180 derajat atau melintang 90 derajat!
+        if (angleCount >= 1 && Math.abs(fullAngleDeg) > 135f) {
+            steadyStartMs = 0L;
+            updateGuidance("DOC_UPSIDE_DOWN",
+                    "Ups, buku atau kartu ini terbalik nih! Putar balik posisi atas ke bawah 180 derajat ya",
+                    "Terbalik 180 derajat - " + spreadNote, false);
+            return;
+        }
+        if (angleCount >= 1 && fullAngleDeg > 45f) {
+            steadyStartMs = 0L;
+            updateGuidance("DOC_SIDE_R",
+                    "Tulisan posisinya melintang ke bawah nih, putar buku atau HP seperempat putaran ke kanan",
+                    "Melintang 90 derajat - " + spreadNote, false);
+            return;
+        }
+        if (angleCount >= 1 && fullAngleDeg < -45f) {
+            steadyStartMs = 0L;
+            updateGuidance("DOC_SIDE_L",
+                    "Tulisan posisinya melintang ke atas nih, putar buku atau HP seperempat putaran ke kiri",
+                    "Melintang 90 derajat - " + spreadNote, false);
+            return;
+        }
 
         // 1. Cek jika teks mepet / terpotong dua sisi berlawanan -> terlalu dekat!
         if ((cutL && cutR) || (cutT && cutB)) {
             steadyStartMs = 0L;
             updateGuidance("DOC_NEAR",
-                    isFlatMode ? "Ups, huruf hampir kepotong pinggir nih, angkat HP lebih tinggi sedikit biar semua tulisan muat utuh"
-                            : "Ups, layar laptop terlalu dekat nih, mundurkan HP sedikit biar semua teks masuk bingkai",
-                    "Tepi tulisan mepet di kedua sisi", false);
+                    isFlatMode ? "Ups, tulisan penuh hampir kepotong pinggir! Angkat HP lebih tinggi sedikit biar semua huruf muat utuh"
+                            : "Ups, layar laptop terlalu dekat nih! Mundurkan HP sedikit biar semua teks masuk bingkai",
+                    "Tepi tulisan mepet kedua sisi - " + spreadNote, false);
             return;
         }
 
-        // 2. Cek satu atau dua sisi pinggir mepet -> arahkan geser tepat agar 0 huruf tertinggal!
+        // 2. Cek setiap celah tepi (kiri, kanan, depan/atas, belakang/bawah) agar 0 huruf tertinggal!
         if (cutL || cutR || cutT || cutB) {
             steadyStartMs = 0L;
             String key;
             String msg;
             if (cutL) {
                 key = "DOC_L";
-                msg = "Tulisan kiri hampir kepotong nih, geser HP sedikit ke kiri";
+                msg = twoPageSpread
+                        ? "Halaman buku sebelah kiri hampir kepotong, geser HP sedikit ke kiri atau angkat lebih tinggi"
+                        : "Tulisan sebelah kiri hampir kepotong nih, geser HP sedikit ke kiri";
             } else if (cutR) {
                 key = "DOC_R";
-                msg = "Tulisan kanan hampir kepotong nih, geser HP sedikit ke kanan";
+                msg = twoPageSpread
+                        ? "Halaman buku sebelah kanan hampir kepotong, geser HP sedikit ke kanan atau angkat lebih tinggi"
+                        : "Tulisan sebelah kanan hampir kepotong nih, geser HP sedikit ke kanan";
             } else if (cutT) {
                 key = "DOC_T";
-                msg = isFlatMode ? "Tulisan bagian atas hampir kepotong, geser HP agak ke depan sedikit"
-                        : "Tulisan layar atas hampir kepotong, angkat arah kamera ke atas sedikit";
+                msg = isFlatMode ? "Baris bagian depan atau atas hampir kepotong, geser HP agak ke depan sedikit"
+                        : "Tulisan layar bagian atas hampir kepotong, angkat arah kamera ke atas sedikit";
             } else {
                 key = "DOC_B";
-                msg = isFlatMode ? "Tulisan bagian bawah hampir kepotong, geser HP agak ke belakang sedikit"
-                        : "Tulisan layar bawah hampir kepotong, turunkan arah kamera ke bawah sedikit";
+                msg = isFlatMode ? "Baris bagian belakang atau bawah hampir kepotong, geser HP agak ke belakang sedikit"
+                        : "Tulisan layar bagian bawah hampir kepotong, turunkan arah kamera ke bawah sedikit";
             }
-            updateGuidance(key, msg, String.format(Locale.US, "Batas aman tulisan %.0f baris", (float) lineCount), false);
+            updateGuidance(key, msg, spreadNote, false);
             return;
         }
 
-        // 3. Cek apakah tulisan terlalu kecil/jauh
-        if (avgLineH < 0.0115f && spanW < 0.46f && spanH < 0.46f) {
+        // 3. Cek jarak terlalu jauh / kartu kecil belum dekat
+        if (textTooSmall) {
             steadyStartMs = 0L;
             updateGuidance("DOC_FAR",
-                    isFlatMode ? "Tulisannya masih kejauhan dan kecil nih, turunkan HP mendekat ke kertas sedikit"
+                    isFlatMode ? "Kartu atau tulisannya masih kejauhan nih, turunkan HP lebih dekat sedikit biar semua huruf tajam"
                             : "Tulisan di layar masih kejauhan nih, majukan atau dekatkan HP ke layar laptop",
-                    "Ukuran huruf terlalu kecil untuk OCR", false);
+                    "Huruf terlalu kecil - " + spreadNote, false);
             return;
         }
 
-        // 4. Cek posisi sensor HP (datar sejajar meja untuk Kertas/KTP, atau tegak sejajar layar laptop)
+        // 4. Cek sensor HP datar (Dokumen/KTP/Buku) atau tegak (Layar Laptop)
         if (isFlatMode) {
             if (smoothAz <= 0f || phonePitchFlatness < 58f) {
                 steadyStartMs = 0L;
@@ -1190,23 +1274,23 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
             }
             double flatAxDeg = Math.toDegrees(Math.atan2(smoothAx, Math.max(0.1f, smoothAz)));
             double flatAyDeg = Math.toDegrees(Math.atan2(smoothAy, Math.max(0.1f, smoothAz)));
-            float maxFlat = getMaxPhoneTiltDeg() + 0.8f;
+            float maxFlat = getMaxPhoneTiltDeg() + 0.6f;
             if (Math.abs(flatAxDeg) > maxFlat) {
                 steadyStartMs = 0L;
                 boolean leftLow = flatAxDeg > 0;
                 updateGuidance(leftLow ? "FLAT_L" : "FLAT_R",
-                        leftLow ? "Sisi kiri HP masih turun nih, angkat sedikit biar datar sejajar kertas"
-                                : "Sisi kanan HP masih turun nih, angkat sedikit biar datar sejajar kertas",
-                        String.format(Locale.US, "Kemiringan datar samping: %.1f derajat", Math.abs(flatAxDeg)), false);
+                        leftLow ? "Sisi kiri HP masih miring turun nih, angkat sisi kiri sedikit biar datar sejajar"
+                                : "Sisi kanan HP masih miring turun nih, angkat sisi kanan sedikit biar datar sejajar",
+                        String.format(Locale.US, "Miring samping: %.1f derajat - %s", Math.abs(flatAxDeg), spreadNote), false);
                 return;
             }
             if (Math.abs(flatAyDeg) > maxFlat) {
                 steadyStartMs = 0L;
                 boolean topHigh = flatAyDeg > 0;
                 updateGuidance(topHigh ? "FLAT_UP" : "FLAT_DN",
-                        topHigh ? "Bagian atas HP terlalu terangkat nih, turunkan ujung atas sedikit biar datar"
-                                : "Bagian atas HP terlalu menunduk nih, angkat ujung atas sedikit biar datar",
-                        String.format(Locale.US, "Kemiringan datar depan-belakang: %.1f derajat", Math.abs(flatAyDeg)), false);
+                        topHigh ? "Bagian depan atas HP terlalu terangkat nih, turunkan ujung depan sedikit biar datar"
+                                : "Bagian depan atas HP terlalu menunduk nih, angkat ujung depan sedikit biar datar",
+                        String.format(Locale.US, "Miring depan-belakang: %.1f derajat - %s", Math.abs(flatAyDeg), spreadNote), false);
                 return;
             }
         } else {
@@ -1220,41 +1304,49 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
                 boolean fixRight = phoneTiltDeg > 0;
                 updateGuidance(fixRight ? "TILT_R" : "TILT_L",
                         fixRight ? "HP miring ke kiri nih, putar bagian atas HP ke kanan sedikit" : "HP miring ke kanan nih, putar bagian atas HP ke kiri sedikit",
-                        String.format(Locale.US, "Kemiringan HP: %.1f derajat", Math.abs(phoneTiltDeg)), false);
+                        String.format(Locale.US, "Kemiringan HP: %.1f derajat - %s", Math.abs(phoneTiltDeg), spreadNote), false);
                 return;
             }
         }
 
-        // 5. Cek baris teks masih nyerong terhadap kamera
-        if (skewCount >= 1 && Math.abs(avgSkew) > maxAngle) {
+        // 5. Cek baris tulisan nyerong sedikit
+        if (angleCount >= 1 && Math.abs(fullAngleDeg) > maxAngle) {
             steadyStartMs = 0L;
-            boolean rotateRight = avgSkew > 0;
+            boolean rotateRight = fullAngleDeg > 0;
             updateGuidance(rotateRight ? "DOC_ROT_R" : "DOC_ROT_L",
                     rotateRight ? "Baris tulisan agak miring nih, putar HP sedikit ke kanan searah kertas"
                             : "Baris tulisan agak miring nih, putar HP sedikit ke kiri searah kertas",
-                    String.format(Locale.US, "Kemiringan baris tulisan: %.1f derajat", Math.abs(avgSkew)), false);
+                    String.format(Locale.US, "Kemiringan baris: %.1f derajat - %s", Math.abs(fullAngleDeg), spreadNote), false);
             return;
         }
 
-        // 6. Cek ketajaman fokus (anti-blur) agar semua huruf terbaca jelas!
-        if (sharpness < 5.8) {
-            currentVisualScore = 0.85f;
+        // 6. Cek kunci fokus makro & ketajaman piksel (anti-blur kartu & buku!)
+        double minSharp = focusWaitAttempts >= 3 ? 6.5 : 8.0;
+        if (sharpness < minSharp || focusInFlight) {
+            currentVisualScore = 0.88f;
             steadyStartMs = 0L;
+            focusWaitAttempts++;
             triggerCenterAutoFocus(true);
-            updateGuidance("DOC_BLUR", "Tahan diam sebentar, kamera lagi mengunci fokus tajam", String.format(Locale.US, "Ketajaman: %.1f", sharpness), false);
+            updateGuidance("DOC_BLUR", "Tahan diam sebentar, kamera mengunci fokus super tajam biar semua huruf jelas",
+                    String.format(Locale.US, "Mengunci fokus (%.1f) - %s", sharpness, spreadNote), false);
             return;
         }
+        focusWaitAttempts = 0;
 
         currentVisualScore = 1.0f;
-        onAlignedReady();
+        onAlignedReady(twoPageSpread ? "2 halaman buku sejajar tajam" : spreadNote);
     }
 
     private void onAlignedReady() {
+        onAlignedReady("Posisi stabil, siap memotret");
+    }
+
+    private void onAlignedReady(String readySubInfo) {
         long now = System.currentTimeMillis();
         if (steadyStartMs == 0L) {
             steadyStartMs = now;
             steadyTonePlayed = true;
-            updateGuidance("GOOD", "Cakep! Posisi sudah lurus sempurna, tahan sebentar", "Posisi stabil, siap memotret", true);
+            updateGuidance("GOOD", "Cakep! Posisi sudah lurus sempurna, tahan sebentar", readySubInfo, true);
             return;
         }
         long elapsed = now - steadyStartMs;
@@ -1266,7 +1358,7 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
                 tvGuidance.setText("Cakep! Lurus sempurna, tahan...");
                 tvGuidance.setTextColor(Color.parseColor("#4ADE80"));
             }
-            if (tvSubInfo != null) tvSubInfo.setText("Memotret otomatis...");
+            if (tvSubInfo != null) tvSubInfo.setText(readySubInfo);
         }
     }
 
@@ -1365,7 +1457,8 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
                     viewer.putExtra(ImageViewerActivity.EXTRA_IMAGE_TITLE, suggestedTitle);
                     viewer.putExtra(ImageViewerActivity.EXTRA_TEMP_CAPTURE, true);
                     viewer.putExtra(ImageViewerActivity.EXTRA_TEMP_SUGGESTED_NAME, suggestedName);
-                    startActivity(viewer);
+                    viewer.putExtra(ImageViewerActivity.EXTRA_ALLOW_MULTI_PAGE, true);
+                    startActivityForResult(viewer, REQ_VIEWER_RESULT);
                 });
             }
 
@@ -1428,9 +1521,9 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
             }
             if (maxX <= minX || maxY <= minY) return;
 
-            // Margin aman 7% di sekitar blok teks agar tidak ada tepi huruf atau bingkai kertas yang kepotong
-            int padX = Math.max(Math.round(bw * 0.07f), 36);
-            int padY = Math.max(Math.round(bh * 0.07f), 36);
+            // Margin aman 9.5% di sekitar blok teks agar foto/logo KTP, header, & tepi bingkai kartu tetap utuh
+            int padX = Math.max(Math.round(bw * 0.095f), 48);
+            int padY = Math.max(Math.round(bh * 0.095f), 48);
             int cropL = Math.max(0, minX - padX);
             int cropT = Math.max(0, minY - padY);
             int cropR = Math.min(bw, maxX + padX);
@@ -1686,9 +1779,33 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
         speakGuide(beatEnabled ? "Suara beat pemandu aktif" : "Suara beat dimatikan", true);
     }
 
+    private void toggleTorch() {
+        if (useFrontCamera) {
+            torchOn = false;
+            Toast.makeText(this, "Lampu senter hanya tersedia pada kamera belakang.", Toast.LENGTH_SHORT).show();
+            updateButtonsUi();
+            return;
+        }
+        torchOn = !torchOn;
+        try {
+            if (boundCamera != null && boundCamera.getCameraInfo().hasFlashUnit()) {
+                boundCamera.getCameraControl().enableTorch(torchOn);
+            } else {
+                torchOn = false;
+                Toast.makeText(this, "Perangkat ini tidak memiliki lampu senter belakang.", Toast.LENGTH_SHORT).show();
+            }
+        } catch (Throwable ignored) {}
+        updateButtonsUi();
+        speakGuide(torchOn ? "Lampu senter dinyalakan" : "Lampu senter dimatikan", true);
+    }
+
     private void updateButtonsUi() {
         if (btnMode != null) btnMode.setText("Mode: " + getModeLabel());
         if (btnCamSwitch != null) btnCamSwitch.setText(useFrontCamera ? "Kamera: Depan" : "Kamera: Belakang");
+        if (btnTorch != null) {
+            btnTorch.setText(useFrontCamera ? "Lampu: -" : (torchOn ? "Lampu: Nyala" : "Lampu: Mati"));
+            btnTorch.setEnabled(!useFrontCamera);
+        }
         if (btnPrecision != null) btnPrecision.setText("Ketelitian: " + getPrecisionLabel());
         if (btnToggleGuide != null) btnToggleGuide.setText(guidanceActive ? "Panduan: Aktif" : "Panduan: Dijeda");
         if (btnBeat != null) btnBeat.setText(beatEnabled ? "Beat: Aktif" : "Beat: Mati");
@@ -1735,18 +1852,31 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
     }
 
     private void triggerCenterAutoFocus(boolean forceSoon) {
-        if (boundCamera == null) return;
+        if (boundCamera == null || focusInFlight) return;
         long now = System.currentTimeMillis();
         long cooldown = forceSoon ? 1100L : 2200L;
         if (now - lastFocusTriggerMs < cooldown) return;
         lastFocusTriggerMs = now;
+        focusInFlight = true;
         try {
             SurfaceOrientedMeteringPointFactory factory = new SurfaceOrientedMeteringPointFactory(1f, 1f);
             FocusMeteringAction action = new FocusMeteringAction.Builder(factory.createPoint(0.5f, 0.5f))
                     .setAutoCancelDuration(2, TimeUnit.SECONDS)
                     .build();
-            boundCamera.getCameraControl().startFocusAndMetering(action);
-        } catch (Throwable ignored) {}
+            ListenableFuture<FocusMeteringResult> fut = boundCamera.getCameraControl().startFocusAndMetering(action);
+            fut.addListener(() -> {
+                try {
+                    FocusMeteringResult res = fut.get();
+                    focusLockedOk = (res != null && res.isFocusSuccessful());
+                } catch (Throwable ignored) {
+                    focusLockedOk = true;
+                } finally {
+                    focusInFlight = false;
+                }
+            }, analysisExec);
+        } catch (Throwable ignored) {
+            focusInFlight = false;
+        }
     }
 
     /** Menghitung ketajaman teks pada bagian tengah frame menggunakan gradien luminance. */

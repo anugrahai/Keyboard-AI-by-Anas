@@ -9,11 +9,14 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Matrix;
+import android.graphics.Paint;
 import android.graphics.PointF;
 import android.graphics.Rect;
 import android.graphics.Typeface;
+import android.graphics.pdf.PdfDocument;
 import android.media.ExifInterface;
 import android.media.MediaScannerConnection;
 import android.net.Uri;
@@ -64,18 +67,74 @@ public class ImageViewerActivity extends Activity {
     public static final String EXTRA_IMAGE_TITLE = "image_title";
     public static final String EXTRA_TEMP_CAPTURE = "temp_capture";
     public static final String EXTRA_TEMP_SUGGESTED_NAME = "temp_suggested_name";
+    public static final String EXTRA_ALLOW_MULTI_PAGE = "allow_multi_page";
+
+    public static final int RESULT_ADD_NEXT_PAGE = 9301;
+
+    public static final class ScanPage {
+        public final File file;
+        public String cachedOcrText;
+
+        ScanPage(File f) {
+            this.file = f;
+        }
+    }
+
+    private static final List<ScanPage> scanSessionPages = new ArrayList<>();
+
+    public static synchronized void clearScanSession(Context ctx) {
+        for (ScanPage p : scanSessionPages) {
+            if (p != null && p.file != null && p.file.exists()) {
+                try { p.file.delete(); } catch (Throwable ignored) {}
+            }
+        }
+        scanSessionPages.clear();
+    }
+
+    public static synchronized int getScanSessionCount() {
+        return scanSessionPages.size();
+    }
+
+    private static synchronized int registerSessionPage(File file) {
+        if (file == null) return scanSessionPages.size();
+        for (int i = 0; i < scanSessionPages.size(); i++) {
+            if (scanSessionPages.get(i).file.getAbsolutePath().equals(file.getAbsolutePath())) {
+                return i + 1;
+            }
+        }
+        scanSessionPages.add(new ScanPage(file));
+        return scanSessionPages.size();
+    }
+
+    private static synchronized void updateCachedOcr(File file, String ocr) {
+        if (file == null || ocr == null) return;
+        for (ScanPage p : scanSessionPages) {
+            if (p.file.getAbsolutePath().equals(file.getAbsolutePath())) {
+                p.cachedOcrText = ocr;
+                break;
+            }
+        }
+    }
+
+    private static synchronized List<ScanPage> snapshotScanPages() {
+        return new ArrayList<>(scanSessionPages);
+    }
 
     private SharedPreferences prefs;
     private Uri imageUri;
     private File localFile;
     private Bitmap loadedBitmap;
     private boolean isTempCapture = false;
+    private boolean allowMultiPage = false;
+    private boolean returningForNextPage = false;
+    private int currentPageNumber = 1;
     private String suggestedSaveName = "";
     private CameraTtsManager viewerTts;
 
     private ZoomImageView imageView;
     private TextView titleView, infoView;
-    private Button btnSave, btnDelete;
+    private LinearLayout tempActionRow;
+    private Button btnSave, btnNextPage, btnDelete;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -88,6 +147,7 @@ public class ImageViewerActivity extends Activity {
         String uriStr = it != null ? it.getStringExtra(EXTRA_IMAGE_URI) : null;
         String title = it != null ? it.getStringExtra(EXTRA_IMAGE_TITLE) : null;
         isTempCapture = it != null && it.getBooleanExtra(EXTRA_TEMP_CAPTURE, false);
+        allowMultiPage = it != null && it.getBooleanExtra(EXTRA_ALLOW_MULTI_PAGE, false);
         suggestedSaveName = it != null ? it.getStringExtra(EXTRA_TEMP_SUGGESTED_NAME) : "";
         if (suggestedSaveName == null) suggestedSaveName = "";
 
@@ -107,6 +167,13 @@ public class ImageViewerActivity extends Activity {
         }
         if (TextUtils.isEmpty(title)) title = "Penampil Gambar";
 
+        if (isTempCapture && allowMultiPage && localFile != null) {
+            currentPageNumber = registerSessionPage(localFile);
+            if (currentPageNumber > 1) {
+                title = "Halaman " + currentPageNumber + " - " + title;
+            }
+        }
+
         buildUi(title);
         loadImageAsync();
     }
@@ -118,9 +185,12 @@ public class ImageViewerActivity extends Activity {
             viewerTts.shutdown();
             viewerTts = null;
         }
-        // Hapus file sementara bila pengguna keluar tanpa menekan Simpan
-        if (isTempCapture && localFile != null && localFile.exists()) {
+        // Hapus file sementara bila pengguna keluar tanpa menyimpan dan bukan lanjut Halaman Berikutnya
+        if (isTempCapture && !returningForNextPage && localFile != null && localFile.exists()) {
             try { localFile.delete(); } catch (Throwable ignored) {}
+            synchronized (ImageViewerActivity.class) {
+                scanSessionPages.removeIf(p -> p.file.getAbsolutePath().equals(localFile.getAbsolutePath()));
+            }
         }
         if (loadedBitmap != null && !loadedBitmap.isRecycled()) {
             loadedBitmap.recycle();
@@ -154,7 +224,9 @@ public class ImageViewerActivity extends Activity {
         titleView.setSingleLine(true);
         titleView.setEllipsize(TextUtils.TruncateAt.END);
         infoView = new TextView(this);
-        infoView.setText(isTempCapture ? "Pratinjau sementara (belum disimpan ke galeri)" : "Memuat gambar...");
+        infoView.setText(isTempCapture
+                ? ("Pratinjau sementara (" + getScanSessionCount() + " halaman) - ketuk Simpan atau Halaman Berikutnya")
+                : "Memuat gambar...");
         infoView.setTextColor(UiKit.textMuted(prefs));
         infoView.setTextSize(11);
         titleCol.addView(titleView);
@@ -170,22 +242,24 @@ public class ImageViewerActivity extends Activity {
         imageView.setContentDescription("Pratinjau gambar: " + title + ". Gunakan dua jari untuk memperbesar atau perkecil.");
         root.addView(imageView, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // 1 Bar Bawah Bersih: Deskripsi AI | Baca Teks | Simpan (bila hasil kamera) | Bagikan | Hapus
-        final LinearLayout actionRow = new LinearLayout(this);
-        actionRow.setOrientation(LinearLayout.HORIZONTAL);
-        actionRow.setBackgroundColor(UiKit.surface(prefs));
-        final int padH = UiKit.dp(this, 6);
+        // Panel Kontrol Bawah Rapi & Lega
+        final LinearLayout bottomWrap = new LinearLayout(this);
+        bottomWrap.setOrientation(LinearLayout.VERTICAL);
+        bottomWrap.setBackgroundColor(UiKit.surface(prefs));
+        final int padH = UiKit.dp(this, 8);
         final int padTop = UiKit.dp(this, 8);
         final int baseBottom = UiKit.dp(this, 16);
-        actionRow.setPadding(padH, padTop, padH, baseBottom);
+        bottomWrap.setPadding(padH, padTop, padH, baseBottom);
         if (Build.VERSION.SDK_INT >= 20) {
-            actionRow.setOnApplyWindowInsetsListener((v, insets) -> {
+            bottomWrap.setOnApplyWindowInsetsListener((v, insets) -> {
                 int sysBot = insets != null ? insets.getSystemWindowInsetBottom() : 0;
                 v.setPadding(padH, padTop, padH, baseBottom + sysBot);
                 return insets;
             });
         }
 
+        LinearLayout actionRow = new LinearLayout(this);
+        actionRow.setOrientation(LinearLayout.HORIZONTAL);
         Button btnAiDesc = UiKit.makePillButton(this, "Deskripsi AI", UiKit.ACCENT_AI, Color.WHITE, v -> {
             if (imageUri == null) return;
             if (!AuthManager.isPremiumActive(this)) {
@@ -195,20 +269,46 @@ public class ImageViewerActivity extends Activity {
             AiPowerToolsUI.launchVisionChooser(this, imageUri);
         });
         Button btnOcr = UiKit.makePillButton(this, "Baca Teks", UiKit.ACCENT_KB, Color.WHITE, v -> readTextRightHere());
-        btnSave = UiKit.makePillButton(this, "Simpan", UiKit.ACCENT_OFFICE, Color.WHITE, v -> showSaveWithNameDialog());
-        btnSave.setVisibility(isTempCapture ? View.VISIBLE : View.GONE);
         Button btnShare = UiKit.makePillButton(this, "Bagikan", UiKit.ACCENT_WARM, Color.WHITE, v -> shareCurrentImage());
 
         boolean canDelete = (localFile != null && localFile.exists() && localFile.canWrite());
-        if (canDelete) {
+        if (isTempCapture) {
+            addRowButtons(actionRow, btnAiDesc, btnOcr, btnShare);
+            bottomWrap.addView(actionRow);
+
+            tempActionRow = new LinearLayout(this);
+            tempActionRow.setOrientation(LinearLayout.HORIZONTAL);
+            tempActionRow.setPadding(0, UiKit.dp(this, 6), 0, 0);
+            btnNextPage = UiKit.makePillButton(this, "Halaman Berikutnya", UiKit.surfaceAlt(prefs), UiKit.textPrimary(prefs), v -> goCaptureNextPage());
+            btnSave = UiKit.makePillButton(this, "Simpan", UiKit.ACCENT_OFFICE, Color.WHITE, v -> showSaveWithNameDialog());
             btnDelete = UiKit.makePillButton(this, "Hapus", UiKit.ACCENT_DANGER, Color.WHITE, v -> confirmDeleteImage());
-            addRowButtons(actionRow, btnAiDesc, btnOcr, btnSave, btnShare, btnDelete);
+            if (allowMultiPage) {
+                addRowButtons(tempActionRow, btnNextPage, btnSave, btnDelete);
+            } else {
+                addRowButtons(tempActionRow, btnSave, btnDelete);
+            }
+            bottomWrap.addView(tempActionRow);
         } else {
-            addRowButtons(actionRow, btnAiDesc, btnOcr, btnSave, btnShare);
+            if (canDelete) {
+                btnDelete = UiKit.makePillButton(this, "Hapus", UiKit.ACCENT_DANGER, Color.WHITE, v -> confirmDeleteImage());
+                addRowButtons(actionRow, btnAiDesc, btnOcr, btnShare, btnDelete);
+            } else {
+                addRowButtons(actionRow, btnAiDesc, btnOcr, btnShare);
+            }
+            bottomWrap.addView(actionRow);
         }
-        root.addView(actionRow);
+        root.addView(bottomWrap);
 
         setContentView(root);
+    }
+
+    private void goCaptureNextPage() {
+        if (localFile != null && localFile.exists()) {
+            registerSessionPage(localFile);
+        }
+        returningForNextPage = true;
+        setResult(RESULT_ADD_NEXT_PAGE);
+        finish();
     }
 
     private void showZoomMenu() {
@@ -225,19 +325,26 @@ public class ImageViewerActivity extends Activity {
                 .show();
     }
 
-    /** Membuka dialog beri nama lalu menyimpan foto sementara ke folder permanen Kamera Tunanetra & Galeri. */
+    /** Membuka dialog beri nama + pilihan format simpan (PDF berhalaman, TXT gabungan teks, atau JPG). */
     private void showSaveWithNameDialog() {
-        if (localFile == null || !localFile.exists()) {
+        if (localFile != null && localFile.exists() && allowMultiPage) {
+            registerSessionPage(localFile);
+        }
+        final List<ScanPage> pages = snapshotScanPages();
+        final int pageCount = !pages.isEmpty() ? pages.size() : (localFile != null && localFile.exists() ? 1 : 0);
+        if (pageCount == 0) {
             Toast.makeText(this, "Berkas gambar belum tersedia.", Toast.LENGTH_SHORT).show();
             return;
         }
+
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         int p = UiKit.dp(this, 14);
         box.setPadding(p, UiKit.dp(this, 8), p, UiKit.dp(this, 4));
 
         TextView lbl = new TextView(this);
-        lbl.setText("Tulis nama foto (misalnya: Foto Kakak, Foto KTP, Foto Buku):");
+        lbl.setText((pageCount > 1 ? ("Total " + pageCount + " halaman siap disimpan.\n") : "")
+                + "Tulis nama berkas (misalnya: Foto Kakak, Foto KTP, Novel Bab 1):");
         lbl.setTextColor(UiKit.textMuted(prefs));
         lbl.setTextSize(13);
         lbl.setPadding(0, 0, 0, UiKit.dp(this, 8));
@@ -247,45 +354,53 @@ public class ImageViewerActivity extends Activity {
         edName.setSingleLine(true);
         String prefill = !suggestedSaveName.trim().isEmpty()
                 ? suggestedSaveName.trim()
-                : ("Foto_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()));
+                : ("Scan_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()));
         edName.setText(prefill);
-        edName.setHint("Nama berkas foto...");
+        edName.setHint("Nama berkas...");
         UiKit.styleEditText(this, edName, prefs);
         edName.selectAll();
         box.addView(edName);
 
         UiKit.dialog(this, prefs)
-                .setTitle("Simpan Foto ke Galeri")
+                .setTitle("Simpan " + (pageCount > 1 ? (pageCount + " Halaman") : "Hasil Foto"))
                 .setView(box)
-                .setNegativeButton("Batal", null)
-                .setPositiveButton("Simpan", (d, w) -> saveTempImageAs(edName.getText().toString().trim()))
+                .setPositiveButton("Simpan JPG", (d, w) -> {
+                    String name = edName.getText().toString().trim();
+                    if (pages.size() > 1) saveScanBatchAsJpgs(name, pages);
+                    else saveSingleTempImageAs(name);
+                })
+                .setNeutralButton("Simpan PDF", (d, w) -> {
+                    String name = edName.getText().toString().trim();
+                    List<ScanPage> target = !pages.isEmpty() ? pages : Collections.singletonList(new ScanPage(localFile));
+                    saveScanBatchAsPdf(name, target);
+                })
+                .setNegativeButton("Simpan TXT", (d, w) -> {
+                    String name = edName.getText().toString().trim();
+                    List<ScanPage> target = !pages.isEmpty() ? pages : Collections.singletonList(new ScanPage(localFile));
+                    saveScanBatchAsTxt(name, target);
+                })
                 .show();
     }
 
-    private void saveTempImageAs(String rawName) {
-        if (localFile == null || !localFile.exists()) return;
-        String clean = rawName.replaceAll("[\\\\/:*?\"<>|]", "_").trim();
+    private static String sanitizeBaseName(String rawName, String fallbackPrefix) {
+        String clean = rawName == null ? "" : rawName.replaceAll("[\\\\/:*?\"<>|]", "_").trim();
+        clean = clean.replaceAll("(?i)\\.(jpe?g|pdf|txt)$", "").trim();
         if (clean.isEmpty()) {
-            clean = "Foto_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+            clean = fallbackPrefix + "_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
         }
-        String baseName = clean.toLowerCase(Locale.ROOT).endsWith(".jpg") || clean.toLowerCase(Locale.ROOT).endsWith(".jpeg")
-                ? clean.replaceAll("(?i)\\.jpe?g$", "")
-                : clean;
+        return clean;
+    }
 
+    private void saveSingleTempImageAs(String rawName) {
+        if (localFile == null || !localFile.exists()) return;
+        String baseName = sanitizeBaseName(rawName, "Foto");
         File dir = new File(OfficeUtils.resolveBackupRoot(this), "Kamera Tunanetra");
         if (!dir.exists()) dir.mkdirs();
 
-        File dest = new File(dir, baseName + ".jpg");
-        int seq = 1;
-        while (dest.exists()) {
-            dest = new File(dir, baseName + "_" + seq + ".jpg");
-            seq++;
-        }
-
-        final File finalDest = dest;
+        File dest = uniqueFile(dir, baseName, ".jpg");
         new Thread(() -> {
             try (FileInputStream in = new FileInputStream(localFile);
-                 FileOutputStream out = new FileOutputStream(finalDest, false)) {
+                 FileOutputStream out = new FileOutputStream(dest, false)) {
                 byte[] buf = new byte[8192];
                 int n;
                 while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
@@ -294,26 +409,282 @@ public class ImageViewerActivity extends Activity {
                 return;
             }
 
-            // Hapus berkas sementara setelah salinan permanen berhasil
+            synchronized (ImageViewerActivity.class) {
+                scanSessionPages.clear();
+            }
             try { localFile.delete(); } catch (Throwable ignored) {}
-            MediaScannerConnection.scanFile(this, new String[]{finalDest.getAbsolutePath()}, new String[]{"image/jpeg"}, null);
+            MediaScannerConnection.scanFile(this, new String[]{dest.getAbsolutePath()}, new String[]{"image/jpeg"}, null);
 
             runOnUiThread(() -> {
                 if (isFinishing()) return;
-                localFile = finalDest;
-                imageUri = Uri.fromFile(finalDest);
+                localFile = dest;
+                imageUri = Uri.fromFile(dest);
                 isTempCapture = false;
-                if (btnSave != null) btnSave.setVisibility(View.GONE);
-                titleView.setText(finalDest.getName());
-                String sz = FileManagerActivity.formatSizeStatic(finalDest.length());
-                infoView.setText("Tersimpan di Kamera Tunanetra - " + sz);
-                Toast.makeText(this, "Disimpan: " + finalDest.getName(), Toast.LENGTH_LONG).show();
-                OfficeUtils.announce(titleView, "Foto berhasil disimpan sebagai " + finalDest.getName());
+                if (tempActionRow != null) tempActionRow.setVisibility(View.GONE);
+                titleView.setText(dest.getName());
+                infoView.setText("Tersimpan di Kamera Tunanetra - " + FileManagerActivity.formatSizeStatic(dest.length()));
+                Toast.makeText(this, "Disimpan: " + dest.getName(), Toast.LENGTH_LONG).show();
+                OfficeUtils.announce(titleView, "Foto berhasil disimpan sebagai " + dest.getName());
             });
         }).start();
     }
 
-    /** Membaca seluruh tulisan di gambar secara langsung di tempat (Offline OCR + TTS Kamera). */
+    private void saveScanBatchAsJpgs(String rawName, final List<ScanPage> pages) {
+        final String baseName = sanitizeBaseName(rawName, "Dokumen");
+        final AlertDialog wait = UiKit.dialog(this, prefs)
+                .setTitle("Menyimpan Foto")
+                .setMessage("Menyimpan " + pages.size() + " halaman JPG...")
+                .setCancelable(false)
+                .create();
+        wait.show();
+
+        new Thread(() -> {
+            File dir = new File(OfficeUtils.resolveBackupRoot(this), "Kamera Tunanetra");
+            if (!dir.exists()) dir.mkdirs();
+            List<File> savedFiles = new ArrayList<>();
+            try {
+                for (int i = 0; i < pages.size(); i++) {
+                    File src = pages.get(i).file;
+                    if (src == null || !src.exists()) continue;
+                    File dest = uniqueFile(dir, baseName + "_Hal" + (i + 1), ".jpg");
+                    try (FileInputStream in = new FileInputStream(src);
+                         FileOutputStream out = new FileOutputStream(dest, false)) {
+                        byte[] buf = new byte[8192];
+                        int n;
+                        while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+                    }
+                    savedFiles.add(dest);
+                }
+                if (savedFiles.isEmpty()) throw new IllegalStateException("Tidak ada gambar yang dapat disimpan.");
+                String[] scanPaths = new String[savedFiles.size()];
+                for (int i = 0; i < savedFiles.size(); i++) scanPaths[i] = savedFiles.get(i).getAbsolutePath();
+                MediaScannerConnection.scanFile(this, scanPaths, null, null);
+
+                final File lastSaved = savedFiles.get(savedFiles.size() - 1);
+                clearScanSession(this);
+                runOnUiThread(() -> {
+                    try { if (wait.isShowing()) wait.dismiss(); } catch (Throwable ignored) {}
+                    if (isFinishing()) return;
+                    localFile = lastSaved;
+                    imageUri = Uri.fromFile(lastSaved);
+                    isTempCapture = false;
+                    if (tempActionRow != null) tempActionRow.setVisibility(View.GONE);
+                    titleView.setText(baseName + " (" + savedFiles.size() + " JPG)");
+                    infoView.setText("Tersimpan " + savedFiles.size() + " halaman di Kamera Tunanetra");
+                    Toast.makeText(this, savedFiles.size() + " halaman JPG tersimpan!", Toast.LENGTH_LONG).show();
+                    OfficeUtils.announce(titleView, savedFiles.size() + " halaman foto berhasil disimpan.");
+                });
+            } catch (final Exception e) {
+                runOnUiThread(() -> {
+                    try { if (wait.isShowing()) wait.dismiss(); } catch (Throwable ignored) {}
+                    Toast.makeText(this, "Gagal menyimpan JPG: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                });
+            }
+        }).start();
+    }
+
+    private void saveScanBatchAsPdf(String rawName, final List<ScanPage> pages) {
+        final String baseName = sanitizeBaseName(rawName, "Dokumen_PDF");
+        final AlertDialog wait = UiKit.dialog(this, prefs)
+                .setTitle("Membuat PDF Berhalaman")
+                .setMessage("Menyusun " + pages.size() + " halaman ke dalam PDF...")
+                .setCancelable(false)
+                .create();
+        wait.show();
+
+        new Thread(() -> {
+            PdfDocument pdf = new PdfDocument();
+            File dir = new File(OfficeUtils.resolveBackupRoot(this), "Dokumen Scan PDF");
+            if (!dir.exists()) dir.mkdirs();
+            final File destPdf = uniqueFile(dir, baseName, ".pdf");
+            int writtenPages = 0;
+            try {
+                Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
+                for (int i = 0; i < pages.size(); i++) {
+                    File f = pages.get(i).file;
+                    if (f == null || !f.exists()) continue;
+                    Bitmap bmp = decodeUprightForExport(f, 1800);
+                    if (bmp == null) continue;
+                    try {
+                        int pw = bmp.getWidth();
+                        int ph = bmp.getHeight();
+                        PdfDocument.PageInfo info = new PdfDocument.PageInfo.Builder(pw, ph, writtenPages + 1).create();
+                        PdfDocument.Page page = pdf.startPage(info);
+                        Canvas canvas = page.getCanvas();
+                        canvas.drawColor(Color.WHITE);
+                        canvas.drawBitmap(bmp, 0, 0, paint);
+                        pdf.finishPage(page);
+                        writtenPages++;
+                    } finally {
+                        if (!bmp.isRecycled()) bmp.recycle();
+                    }
+                }
+                if (writtenPages == 0) throw new IllegalStateException("Tidak ada halaman valid untuk dibuat PDF.");
+                try (FileOutputStream fos = new FileOutputStream(destPdf, false)) {
+                    pdf.writeTo(fos);
+                }
+            } catch (final Throwable t) {
+                runOnUiThread(() -> {
+                    try { if (wait.isShowing()) wait.dismiss(); } catch (Throwable ignored) {}
+                    Toast.makeText(this, "Gagal membuat PDF: " + t.getMessage(), Toast.LENGTH_LONG).show();
+                });
+                return;
+            } finally {
+                pdf.close();
+            }
+
+            MediaScannerConnection.scanFile(this, new String[]{destPdf.getAbsolutePath()}, new String[]{"application/pdf"}, null);
+            final int totalWritten = writtenPages;
+            clearScanSession(this);
+            runOnUiThread(() -> {
+                try { if (wait.isShowing()) wait.dismiss(); } catch (Throwable ignored) {}
+                if (isFinishing()) return;
+                isTempCapture = false;
+                if (tempActionRow != null) tempActionRow.setVisibility(View.GONE);
+                infoView.setText("PDF " + totalWritten + " halaman tersimpan: " + destPdf.getName());
+                UiKit.dialog(this, prefs)
+                        .setTitle("PDF Berhasil Disimpan")
+                        .setMessage("Berkas PDF berisi " + totalWritten + " halaman tersimpan di:\n" + destPdf.getAbsolutePath())
+                        .setPositiveButton("Buka PDF", (d, w) -> {
+                            Intent i = new Intent(this, PdfReaderActivity.class);
+                            i.putExtra("extra_uri", Uri.fromFile(destPdf).toString());
+                            startActivity(i);
+                            finish();
+                        })
+                        .setNeutralButton("Bagikan PDF", (d, w) -> OfficeUtils.shareLocalFile(this, destPdf, destPdf.getName()))
+                        .setNegativeButton("Tutup", (d, w) -> finish())
+                        .show();
+            });
+        }).start();
+    }
+
+    private void saveScanBatchAsTxt(String rawName, final List<ScanPage> pages) {
+        final String baseName = sanitizeBaseName(rawName, "Teks_Scan");
+        final AlertDialog wait = UiKit.dialog(this, prefs)
+                .setTitle("Membaca dan Menyimpan TXT")
+                .setMessage("Mengenali seluruh tulisan dari " + pages.size() + " halaman...")
+                .setCancelable(false)
+                .create();
+        wait.show();
+
+        new Thread(() -> {
+            TextRecognizer rec = null;
+            try {
+                rec = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
+                StringBuilder allText = new StringBuilder();
+                for (int i = 0; i < pages.size(); i++) {
+                    ScanPage sp = pages.get(i);
+                    String pageText = sp.cachedOcrText;
+                    if (TextUtils.isEmpty(pageText) && sp.file != null && sp.file.exists()) {
+                        Bitmap bmp = decodeUprightForExport(sp.file, 2560);
+                        if (bmp != null) {
+                            try {
+                                pageText = extractOrderedTextFromBitmap(bmp, rec);
+                                sp.cachedOcrText = pageText;
+                            } finally {
+                                if (!bmp.isRecycled()) bmp.recycle();
+                            }
+                        }
+                    }
+                    if (pages.size() > 1) {
+                        if (allText.length() > 0) allText.append("\n\n");
+                        allText.append("=== Halaman ").append(i + 1).append(" ===\n");
+                    }
+                    allText.append(!TextUtils.isEmpty(pageText) ? pageText : "(Tidak ada tulisan terbaca di halaman ini)");
+                }
+                final String finalTxt = allText.toString().trim();
+                final File outTxt = OfficeUtils.saveTextToBackupFolder(this, "Teks & Catatan AI", baseName, finalTxt);
+                clearScanSession(this);
+                runOnUiThread(() -> {
+                    try { if (wait.isShowing()) wait.dismiss(); } catch (Throwable ignored) {}
+                    if (isFinishing()) return;
+                    isTempCapture = false;
+                    if (tempActionRow != null) tempActionRow.setVisibility(View.GONE);
+                    Toast.makeText(this, "Teks tersimpan: " + outTxt.getName(), Toast.LENGTH_LONG).show();
+                    showOcrReaderDialog(finalTxt);
+                });
+            } catch (final Throwable t) {
+                runOnUiThread(() -> {
+                    try { if (wait.isShowing()) wait.dismiss(); } catch (Throwable ignored) {}
+                    Toast.makeText(this, "Gagal menyimpan TXT: " + t.getMessage(), Toast.LENGTH_LONG).show();
+                });
+            } finally {
+                if (rec != null) try { rec.close(); } catch (Throwable ignored) {}
+            }
+        }).start();
+    }
+
+    private static File uniqueFile(File dir, String baseName, String ext) {
+        File dest = new File(dir, baseName + ext);
+        int seq = 1;
+        while (dest.exists()) {
+            dest = new File(dir, baseName + "_" + seq + ext);
+            seq++;
+        }
+        return dest;
+    }
+
+    private Bitmap decodeUprightForExport(File file, int maxDim) {
+        try {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(file.getAbsolutePath(), bounds);
+            int sample = 1;
+            while ((bounds.outWidth / sample) > maxDim || (bounds.outHeight / sample) > maxDim) {
+                sample *= 2;
+            }
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = sample;
+            Bitmap bmp = BitmapFactory.decodeFile(file.getAbsolutePath(), opts);
+            if (bmp == null) return null;
+            ExifInterface exif = new ExifInterface(file.getAbsolutePath());
+            int ori = exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL);
+            int deg = 0;
+            if (ori == ExifInterface.ORIENTATION_ROTATE_90) deg = 90;
+            else if (ori == ExifInterface.ORIENTATION_ROTATE_180) deg = 180;
+            else if (ori == ExifInterface.ORIENTATION_ROTATE_270) deg = 270;
+            if (deg == 0) return bmp;
+            Matrix m = new Matrix();
+            m.postRotate(deg);
+            Bitmap rot = Bitmap.createBitmap(bmp, 0, 0, bmp.getWidth(), bmp.getHeight(), m, true);
+            if (rot != bmp) bmp.recycle();
+            return rot;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static String extractOrderedTextFromBitmap(Bitmap bmp, TextRecognizer rec) throws Exception {
+        Text visionText = Tasks.await(rec.process(InputImage.fromBitmap(bmp, 0)), 10, TimeUnit.SECONDS);
+        List<Text.Line> allLines = new ArrayList<>();
+        if (visionText != null) {
+            for (Text.TextBlock block : visionText.getTextBlocks()) {
+                allLines.addAll(block.getLines());
+            }
+        }
+        Collections.sort(allLines, (a, b) -> {
+            Rect ra = a.getBoundingBox();
+            Rect rb = b.getBoundingBox();
+            if (ra == null || rb == null) return 0;
+            int dy = ra.top - rb.top;
+            if (Math.abs(dy) > Math.max(10, Math.min(ra.height(), rb.height()) / 2)) {
+                return Integer.compare(ra.top, rb.top);
+            }
+            return Integer.compare(ra.left, rb.left);
+        });
+
+        StringBuilder sb = new StringBuilder();
+        for (Text.Line line : allLines) {
+            String t = line.getText();
+            if (t != null && !t.trim().isEmpty()) {
+                if (sb.length() > 0) sb.append('\n');
+                sb.append(t.trim());
+            }
+        }
+        return sb.toString().trim();
+    }
+
+    /** Membuka / membaca seluruh tulisan pada gambar secara langsung di tempat (Offline OCR + TTS Kamera). */
     private void readTextRightHere() {
         if (imageUri == null) return;
         final AlertDialog wait = UiKit.dialog(this, prefs)
@@ -334,35 +705,10 @@ public class ImageViewerActivity extends Activity {
                 if (ocrBmp == null) throw new IllegalStateException("Gambar belum siap dipindai.");
 
                 rec = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
-                Text visionText = Tasks.await(rec.process(InputImage.fromBitmap(ocrBmp, 0)), 10, TimeUnit.SECONDS);
-
-                // Urutkan seluruh baris teks rapi dari atas ke bawah, kiri ke kanan
-                List<Text.Line> allLines = new ArrayList<>();
-                if (visionText != null) {
-                    for (Text.TextBlock block : visionText.getTextBlocks()) {
-                        allLines.addAll(block.getLines());
-                    }
+                final String extracted = extractOrderedTextFromBitmap(ocrBmp, rec);
+                if (localFile != null && !extracted.isEmpty()) {
+                    updateCachedOcr(localFile, extracted);
                 }
-                Collections.sort(allLines, (a, b) -> {
-                    Rect ra = a.getBoundingBox();
-                    Rect rb = b.getBoundingBox();
-                    if (ra == null || rb == null) return 0;
-                    int dy = ra.top - rb.top;
-                    if (Math.abs(dy) > Math.max(10, Math.min(ra.height(), rb.height()) / 2)) {
-                        return Integer.compare(ra.top, rb.top);
-                    }
-                    return Integer.compare(ra.left, rb.left);
-                });
-
-                StringBuilder sb = new StringBuilder();
-                for (Text.Line line : allLines) {
-                    String t = line.getText();
-                    if (t != null && !t.trim().isEmpty()) {
-                        if (sb.length() > 0) sb.append('\n');
-                        sb.append(t.trim());
-                    }
-                }
-                final String extracted = sb.toString().trim();
                 runOnUiThread(() -> {
                     try { if (wait.isShowing()) wait.dismiss(); } catch (Throwable ignored) {}
                     if (!isFinishing()) showOcrReaderDialog(extracted);
@@ -501,6 +847,30 @@ public class ImageViewerActivity extends Activity {
     private void confirmDeleteImage() {
         if (localFile == null || !localFile.exists()) return;
         if (isTempCapture) {
+            if (getScanSessionCount() > 1) {
+                UiKit.dialog(this, prefs)
+                        .setTitle("Hapus Halaman")
+                        .setMessage("Pilih tindakan untuk halaman ke-" + currentPageNumber + " ini:")
+                        .setPositiveButton("Ulangi Halaman Ini", (d, w) -> {
+                            try { localFile.delete(); } catch (Throwable ignored) {}
+                            synchronized (ImageViewerActivity.class) {
+                                scanSessionPages.removeIf(p -> p.file.getAbsolutePath().equals(localFile.getAbsolutePath()));
+                            }
+                            returningForNextPage = true;
+                            setResult(RESULT_ADD_NEXT_PAGE);
+                            finish();
+                        })
+                        .setNeutralButton("Buang Semua", (d, w) -> {
+                            clearScanSession(this);
+                            Toast.makeText(this, "Semua halaman sementara dibuang.", Toast.LENGTH_SHORT).show();
+                            setResult(RESULT_CANCELED);
+                            finish();
+                        })
+                        .setNegativeButton("Batal", null)
+                        .show();
+                return;
+            }
+            clearScanSession(this);
             try { localFile.delete(); } catch (Throwable ignored) {}
             Toast.makeText(this, "Foto sementara dibuang.", Toast.LENGTH_SHORT).show();
             setResult(RESULT_CANCELED);
@@ -570,7 +940,9 @@ public class ImageViewerActivity extends Activity {
                     imageView.setImageBitmapAndFit(bmp);
                     String sz = (localFile != null && localFile.exists())
                             ? (" - " + FileManagerActivity.formatSizeStatic(localFile.length())) : "";
-                    String prefix = isTempCapture ? "Belum disimpan - " : "";
+                    String prefix = isTempCapture
+                            ? ("Hal " + currentPageNumber + "/" + Math.max(1, getScanSessionCount()) + " (Belum disimpan) - ")
+                            : "";
                     infoView.setText(prefix + origW + " x " + origH + " piksel" + sz);
                 });
             } catch (final Throwable t) {
