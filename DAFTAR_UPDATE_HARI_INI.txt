@@ -1,7 +1,13 @@
-SMART TOOLS AND TYPING AI BY ANAS — DAFTAR UPDATE v36.7
+SMART TOOLS AND TYPING AI BY ANAS — DAFTAR UPDATE v36.8
 (Layanan Keyboard dan Aksesibilitas: Keyboard AI by Anas)
 
-Pembaruan dan Perbaikan v36.7:
+Pembaruan dan Perbaikan v36.8:
+
+1. PENYEMPURNAAN KAMERA DAN SELFIE TUNANETRA (KHUSUS MODE PREMIUM):
+   - Syarat mata terbuka atau tidak berkedip kini dihapus sepenuhnya: sekarang kamera tetap memotret otomatis begitu posisi wajah, kepala, badan, jarak, dan kemiringan HP sudah lurus sempurna — meskipun pengguna sedang berkedip, mata tertutup alami, atau memakai kacamata hitam, tanpa menurunkan ketelitian kelurusan sedikit pun.
+   - Pembaruan efek suara Sonar Beat menjadi nada kristal harmonis yang lebih halus, santai, dan modern: saat kamera belum menemukan objek atau masih miring, bunyi beat lambat dan lembut bernada rendah; makin lurus posisinya, tempo makin cepat hingga berdetak harmonis cepat saat posisi lurus 100 persen lalu otomatis menjepret dengan efek suara kamera mekanis.
+
+2. PEMBARUAN RILIS v36.7 (TERMASUK DI DALAMNYA):
 
 1. KAMERA DAN SELFIE TUNANETRA PRESISI TINGGI + SONAR BEAT (KHUSUS MODE PREMIUM):
    - Fitur Kamera dan Selfie Tunanetra kini masuk ke dalam paket Mode Premium.

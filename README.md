@@ -1,6 +1,6 @@
 # Smart Tools and Typing AI by Anas (`Keyboard AI by Anas`)
 
-**Versi Terbaru:** v36.7  
+**Versi Terbaru:** v36.8  
 **Developer:** Anugerah Anas  
 **Nama Layanan Keyboard & Aksesibilitas:** `Keyboard AI by Anas`  
 **Nama Aplikasi (Launcher & Suite Alat Cerdas):** `Smart Tools and Typing AI by Anas`
@@ -9,7 +9,8 @@ Aplikasi all-in-one Android yang menggabungkan **Keyboard AI & Braille Aksesibel
 
 ---
 
-## Pembaruan Utama v36.0 – v36.7
+## Pembaruan Utama v36.0 – v36.8
+- **Penyempurnaan Kamera Selfie Tunanetra: Bebas Syarat Kedip Mata & Sonar Beat Futuristik Lebih Halus (v36.8)**: Menghapus kewajiban mata harus terbuka/tidak berkedip di Kamera dan Selfie Tunanetra (kini aman memotret meski mata tertutup, berkedip, memakai kacamata hitam, atau kondisi mata alami tanpa menurunkan ketelitian kelurusan HP, kepala, maupun jarak), serta memperbarui Sonar Beat menjadi harmoni kristal lembut bernuansa modern (lambat santai saat belum pas -> detak kristal cepat bernada harmonis saat lurus 100%).
 - **Kamera & Selfie Tunanetra Presisi Tinggi + Sonar Beat + File Manager Pro All-in-One (v36.7)**:
   - **Kamera dan Selfie Tunanetra (Mode Premium)**: Panduan suara real-time yang menghormati kecepatan TTS pengguna (mulai 15% hingga cepat tanpa memotong kalimat), Sonar Beat akustik (lambat saat belum pas/miring, makin cepat & bernada tinggi saat makin lurus hingga jepret otomatis dengan efek suara kamera mekanis), dukungan Selfie Wajah, Setengah Badan, dan Seluruh Badan (berdiri, duduk, hingga baring/tidur), pilihan kamera depan & belakang, 3 tingkat ketelitian (`Super Ketat` ~90–95%+, `Normal`, `Santai`), serta Setup TTS mandiri terpisah dari TTS Braille.
   - **File Manager Pro All-in-One (Mode Premium)** & **Penampil Gambar Zoom**: Pemindaian lintas folder untuk Audio, Video, Gambar, dan Dokumen di seluruh penyimpanan (termasuk folder Smart Keyboard & WhatsApp), tombol `Pilih Semua` di pojok kanan atas, bar aksi bawah yang nyaman di atas tombol navigasi, perhitungan total MB/KB saat menghapus, bacaan kapasitas `Terpakai / Tersedia / Total`, serta integrasi pemutar media universal (MKV, WebM, MP4, OPUS, WAV, MP3, dll) dengan Auto-Next & Ulangi.

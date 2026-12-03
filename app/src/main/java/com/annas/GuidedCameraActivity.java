@@ -170,7 +170,7 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
         FaceDetectorOptions faceOpts = new FaceDetectorOptions.Builder()
                 .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
                 .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
-                .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
+                .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_NONE)
                 .setMinFaceSize(0.14f)
                 .build();
         faceDetector = FaceDetection.getClient(faceOpts);
@@ -371,7 +371,7 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
 
     private void showModeChooserInternal(final boolean checkPermAfter) {
         final String[] opts = {
-                "Selfie Wajah (Otomatis luruskan wajah, mata & jarak)",
+                "Selfie Wajah (Otomatis luruskan wajah, posisi & jarak)",
                 "Setengah Badan (Wajah dan kedua bahu sejajar)",
                 "Seluruh Badan (Berdiri, duduk, atau tidur/baring asal tampak penuh)"
         };
@@ -775,16 +775,6 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
             return;
         }
 
-        // 6. Cek kedua mata terbuka
-        Float leftEye = best.getLeftEyeOpenProbability();
-        Float rightEye = best.getRightEyeOpenProbability();
-        if (leftEye != null && rightEye != null && (leftEye < 0.35f || rightEye < 0.35f)) {
-            currentVisualScore = 0.84f;
-            steadyStartMs = 0L;
-            updateGuidance("EYES", "Ups, matanya kedip nih, buka kedua mata sebentar ya", "Mata terdeteksi tertutup", false);
-            return;
-        }
-
         currentVisualScore = 1.0f;
         onAlignedReady();
     }
@@ -1018,10 +1008,7 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
         long now = System.currentTimeMillis();
         if (steadyStartMs == 0L) {
             steadyStartMs = now;
-            if (!steadyTonePlayed) {
-                steadyTonePlayed = true;
-                try { if (toneGen != null) toneGen.startTone(ToneGenerator.TONE_PROP_ACK, 55); } catch (Throwable ignored) {}
-            }
+            steadyTonePlayed = true;
             updateGuidance("GOOD", "Cakep! Posisi sudah lurus sempurna, tahan sebentar", "Posisi stabil, siap memotret", true);
             return;
         }
@@ -1235,8 +1222,8 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
         beatLoopRunning = true;
         beatThread = new Thread(() -> {
             final int sr = 22050;
-            final int pipSamples = (int) (sr * 0.026); // 26 ms ping crisp
-            final int chunkSamples = (int) (sr * 0.042); // 42 ms silence chunk agar responsif
+            final int pipSamples = (int) (sr * 0.044); // 44 ms crystal pulse halus & modern
+            final int chunkSamples = (int) (sr * 0.036); // 36 ms silence chunk super responsif
             final short[] pipBuf = new short[pipSamples];
             final short[] silenceBuf = new short[chunkSamples];
             AudioTrack track = null;
@@ -1261,31 +1248,40 @@ public class GuidedCameraActivity extends Activity implements LifecycleOwner, Se
                         continue;
                     }
                     float score = computeEffectiveBeatScore();
-                    float freqHz = 390f + (score * 790f); // 390 Hz lambat -> 1180 Hz pas 100%
-                    double vol = 0.32 + (score * 0.42);
+                    boolean isLocked = score >= 0.99f;
+                    // Nada lembut futuristik: 270 Hz santai (belum pas) -> 560 Hz -> 659 Hz chord kristal saat lock 100%
+                    double baseHz = isLocked ? 659.25 : (270.0 + score * 310.0);
+                    double fifthHz = baseHz * 1.4983; // harmoni kelima halus ala chime futuristik
+                    double octaveHz = baseHz * 2.0;
+                    double vol = isLocked ? 0.68 : (0.34 + score * 0.28);
+                    int attackSamples = (int) (sr * 0.006); // 6 ms smooth rise (bebas suara klik keras)
+
                     for (int i = 0; i < pipSamples; i++) {
                         double t = i / (double) sr;
-                        double attack = Math.min(1.0, i / 70.0);
-                        double decay = Math.exp(-t * 95.0);
-                        double wave = Math.sin(2.0 * Math.PI * freqHz * t)
-                                + 0.25 * Math.sin(4.0 * Math.PI * freqHz * t);
-                        int s = (int) Math.round(wave * attack * decay * vol * 24000.0);
+                        double attack = (i < attackSamples)
+                                ? 0.5 * (1.0 - Math.cos(Math.PI * i / (double) attackSamples))
+                                : 1.0;
+                        double decay = Math.exp(-t * (isLocked ? 52.0 : 62.0));
+                        double wave = 0.66 * Math.sin(2.0 * Math.PI * baseHz * t)
+                                + (isLocked ? 0.28 : 0.14 * score) * Math.sin(2.0 * Math.PI * fifthHz * t)
+                                + (isLocked ? 0.18 : 0.16) * Math.sin(2.0 * Math.PI * octaveHz * t);
+                        int s = (int) Math.round(wave * attack * decay * vol * 25000.0);
                         if (s > 32767) s = 32767;
                         else if (s < -32768) s = -32768;
                         pipBuf[i] = (short) s;
                     }
                     track.write(pipBuf, 0, pipSamples);
 
-                    // Interval halus dari 1050ms (kosong/miring) -> 90ms (100% pas)
-                    int targetIntervalMs = Math.round(1050f - (float) Math.pow(score, 1.25) * 960f);
-                    int waitedMs = 26;
+                    // Tempo santai 1120ms (belum terarah) -> cepat halus -> 105ms lock cepat
+                    int targetIntervalMs = Math.round(1120f - (float) Math.pow(score, 1.3) * 1015f);
+                    int waitedMs = 44;
                     while (beatLoopRunning && waitedMs < targetIntervalMs) {
                         if (!beatEnabled || !guidanceActive || capturingNow || !activityActive) break;
                         float liveScore = computeEffectiveBeatScore();
-                        int liveTarget = Math.round(1050f - (float) Math.pow(liveScore, 1.25) * 960f);
+                        int liveTarget = Math.round(1120f - (float) Math.pow(liveScore, 1.3) * 1015f);
                         if (waitedMs >= liveTarget) break;
                         track.write(silenceBuf, 0, chunkSamples);
-                        waitedMs += 42;
+                        waitedMs += 36;
                     }
                 }
             } catch (Throwable ignored) {
